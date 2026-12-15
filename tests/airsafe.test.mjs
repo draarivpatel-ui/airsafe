@@ -1,0 +1,897 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { existsSync, readFileSync } from "node:fs";
+
+const require = createRequire(import.meta.url);
+const enginePath = fileURLToPath(new URL("../src/air_engine.js", import.meta.url));
+const engine = require(enginePath);
+const projectFile = (name) => fileURLToPath(new URL(`../${name}`, import.meta.url));
+const readProjectFile = (name) => readFileSync(projectFile(name), "utf8");
+
+function assertClose(actual, expected, tolerance = 1e-9, message = "") {
+  assert.ok(Number.isFinite(actual), `${message} actual value must be finite, got ${actual}`);
+  assert.ok(Math.abs(actual - expected) <= tolerance, `${message} expected ${actual} to be within ${tolerance} of ${expected}`);
+}
+
+function baseInput(overrides = {}) {
+  const input = {
+    units: "imperial",
+    room: { length: 10, width: 10, height: 8 },
+    outdoorMode: "pm25",
+    outdoorAqi: 0,
+    outdoorPm25: 100,
+    envelope: "average",
+    penetrationFactor: 0.8,
+    depositionRatePerHour: 0.25,
+    initialIndoorPm25: 100,
+    cleaners: [],
+    indoorSource: { type: "none", startMinute: 0, durationMinutes: 0, continuous: false },
+    durationMinutes: 180,
+    hoursPerDay: 12,
+    electricityRatePerKwh: 0.16
+  };
+  const merged = { ...input, ...overrides };
+  merged.room = { ...input.room, ...(overrides.room || {}) };
+  merged.indoorSource = { ...input.indoorSource, ...(overrides.indoorSource || {}) };
+  return merged;
+}
+
+function simulate(overrides = {}) {
+  return engine.simulateRoom(baseInput(overrides));
+}
+
+const requiredFiles = [
+  "index.html",
+  "styles.css",
+  "manifest.webmanifest",
+  "sw.js",
+  ".nojekyll",
+  "package.json",
+  "README.md",
+  "icon.svg",
+  "src/air_engine.js",
+  "src/app.js",
+  "tests/airsafe.test.mjs"
+];
+
+for (const file of requiredFiles) {
+  test(`required project file exists: ${file}`, () => {
+    assert.equal(existsSync(projectFile(file)), true);
+  });
+}
+
+test("package has exactly zero runtime dependencies", () => {
+  const pkg = JSON.parse(readProjectFile("package.json"));
+  assert.deepEqual(pkg.dependencies, {});
+});
+
+test("package has exactly zero development dependencies", () => {
+  const pkg = JSON.parse(readProjectFile("package.json"));
+  assert.deepEqual(pkg.devDependencies, {});
+});
+
+test("package test script uses the built-in Node test runner", () => {
+  const pkg = JSON.parse(readProjectFile("package.json"));
+  assert.match(pkg.scripts.test, /node --test tests\/airsafe\.test\.mjs/);
+});
+
+test("package check script syntax-checks engine, app, worker, and tests", () => {
+  const pkg = JSON.parse(readProjectFile("package.json"));
+  for (const file of ["src/air_engine.js", "src/app.js", "sw.js", "tests/airsafe.test.mjs"]) {
+    assert.ok(pkg.scripts.check.includes(file), `missing ${file}`);
+  }
+});
+
+const staticFiles = [
+  "index.html",
+  "styles.css",
+  "src/app.js",
+  "src/air_engine.js",
+  "sw.js",
+  "manifest.webmanifest",
+  "README.md",
+  "icon.svg"
+];
+
+test("runtime and documentation files do not use CDN, external font, or tracker hosts", () => {
+  const banned = /fonts\.googleapis|fonts\.gstatic|cdn\.jsdelivr|unpkg\.com|cdnjs\.cloudflare|google-analytics|googletagmanager|plausible|segment\.io|mixpanel|hotjar/i;
+  for (const file of staticFiles) {
+    assert.doesNotMatch(readProjectFile(file), banned, file);
+  }
+});
+
+test("runtime files contain no external image, script, stylesheet, or font URL references", () => {
+  const html = readProjectFile("index.html");
+  assert.doesNotMatch(html, /<script[^>]+src=["']https?:\/\//i);
+  assert.doesNotMatch(html, /<link[^>]+href=["']https?:\/\//i);
+  assert.doesNotMatch(html, /<img[^>]+src=["']https?:\/\//i);
+  assert.doesNotMatch(html, /url\(["']?https?:\/\//i);
+  assert.doesNotMatch(readProjectFile("styles.css"), /url\(["']?https?:\/\//i);
+});
+
+test("index uses classic scripts so direct file opening works", () => {
+  const html = readProjectFile("index.html");
+  assert.doesNotMatch(html, /<script[^>]+type=["']module["']/i);
+  assert.match(html, /<script src="src\/air_engine\.js"><\/script>/);
+  assert.match(html, /<script src="src\/app\.js"><\/script>/);
+});
+
+test("manifest is injected dynamically only for HTTP or HTTPS", () => {
+  const html = readProjectFile("index.html");
+  const app = readProjectFile("src/app.js");
+  assert.doesNotMatch(html, /<link[^>]+rel=["']manifest["']/i);
+  assert.match(app, /\^https\?\:/);
+  assert.match(app, /manifest\.webmanifest/);
+});
+
+test("service worker only clears this app's cache family", () => {
+  const sw = readProjectFile("sw.js");
+  assert.match(sw, /CACHE_PREFIX\s*=\s*"airsafe-"/);
+  assert.match(sw, /name\.indexOf\(CACHE_PREFIX\)\s*===\s*0/);
+});
+
+test("service worker uses network-first updates with cache and index fallbacks", () => {
+  const sw = readProjectFile("sw.js");
+  assert.match(sw, /fetch\(request\)\.then/);
+  assert.match(sw, /\.catch\(\(\) => caches\.match\(request\)/);
+  assert.match(sw, /request\.mode === "navigate"/);
+  assert.match(sw, /caches\.match\("\.\/index\.html"\)/);
+});
+
+for (const asset of ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/app.js"]) {
+  test(`service worker pre-caches ${asset}`, () => {
+    assert.ok(readProjectFile("sw.js").includes(`"${asset}"`));
+  });
+}
+
+test("CSS includes explicit hidden, dark theme, print, and small-screen rules", () => {
+  const css = readProjectFile("styles.css");
+  assert.match(css, /\[hidden\]\s*\{\s*display:\s*none\s*!important/s);
+  assert.match(css, /\[data-theme="dark"\]/);
+  assert.match(css, /@media print/);
+  assert.match(css, /@media \(max-width: 430px\)/);
+});
+
+test("HTML includes skip link, live region, labels, and no static external resources", () => {
+  const html = readProjectFile("index.html");
+  assert.match(html, /class="skip-link"/);
+  assert.match(html, /aria-live="polite"/);
+  assert.match(html, /for="roomLength"/);
+  assert.match(html, /for="restoreJsonInput"/);
+  assert.doesNotMatch(html, /<(img|iframe|video|audio)[^>]+src=/i);
+});
+
+test("README includes the concise AI disclosure", () => {
+  assert.match(readProjectFile("README.md"), /Built with AI-assisted coding and design tools; all equations, exports, offline behavior, and tests were implemented and verified locally\./);
+});
+
+test("project copy avoids em dashes and en dashes", () => {
+  const dashPattern = new RegExp("[\\u2013\\u2014]");
+  for (const file of [...staticFiles, "tests/airsafe.test.mjs"]) {
+    assert.equal(dashPattern.test(readProjectFile(file)), false, file);
+  }
+});
+
+test("project files are relocation-safe and contain no absolute user home paths", () => {
+  for (const file of [...staticFiles, "tests/airsafe.test.mjs", "package.json"]) {
+    const text = readProjectFile(file);
+    assert.doesNotMatch(text, /\/Users\//, file);
+    assert.doesNotMatch(text, /C:\\Users\\/i, file);
+  }
+});
+
+test("tests use fileURLToPath and do not use URL pathname for file lookup", () => {
+  const source = readProjectFile("tests/airsafe.test.mjs");
+  assert.match(source, /fileURLToPath\(new URL/);
+  assert.equal(source.includes("." + "pathname"), false);
+});
+
+test("engine is DOM-free and dual browser or Node compatible", () => {
+  const source = readProjectFile("src/air_engine.js");
+  assert.doesNotMatch(source, /document\.|localStorage|fetch\(|XMLHttpRequest/);
+  assert.match(source, /module\.exports/);
+  assert.match(source, /root\.AirSafeEngine/);
+});
+
+test("EPA breakpoint table has six categories with exact revised endpoints", () => {
+  assert.equal(engine.PM25_AQI_BREAKPOINTS.length, 6);
+  const expected = [
+    [0.0, 9.0, 0, 50, "Good", "good"],
+    [9.1, 35.4, 51, 100, "Moderate", "moderate"],
+    [35.5, 55.4, 101, 150, "Unhealthy for Sensitive Groups", "usg"],
+    [55.5, 125.4, 151, 200, "Unhealthy", "unhealthy"],
+    [125.5, 225.4, 201, 300, "Very Unhealthy", "very-unhealthy"],
+    [225.5, 325.4, 301, 500, "Hazardous", "hazardous"]
+  ];
+  engine.PM25_AQI_BREAKPOINTS.forEach((bp, index) => {
+    const [cLow, cHigh, aqiLow, aqiHigh, category, token] = expected[index];
+    assert.equal(bp.cLow, cLow, `cLow ${index}`);
+    assert.equal(bp.cHigh, cHigh, `cHigh ${index}`);
+    assert.equal(bp.aqiLow, aqiLow, `aqiLow ${index}`);
+    assert.equal(bp.aqiHigh, aqiHigh, `aqiHigh ${index}`);
+    assert.equal(bp.category, category, `category ${index}`);
+    assert.equal(bp.colorToken, token, `token ${index}`);
+    assert.equal(typeof bp.color, "string");
+    assert.ok(bp.color.startsWith("#"));
+    assert.ok(bp.healthGuidance.length > 20);
+    assert.ok(bp.sensitiveGuidance.length > 20);
+    assert.match(bp.sensitiveGuidance, /asthma|children|older adults/i);
+  });
+});
+
+const boundaryCases = [
+  [0.0, 0, "Good"],
+  [9.0, 50, "Good"],
+  [9.1, 51, "Moderate"],
+  [35.4, 100, "Moderate"],
+  [35.5, 101, "Unhealthy for Sensitive Groups"],
+  [55.4, 150, "Unhealthy for Sensitive Groups"],
+  [55.5, 151, "Unhealthy"],
+  [125.4, 200, "Unhealthy"],
+  [125.5, 201, "Very Unhealthy"],
+  [225.4, 300, "Very Unhealthy"],
+  [225.5, 301, "Hazardous"],
+  [325.4, 500, "Hazardous"]
+];
+
+for (const [pm25, aqi, category] of boundaryCases) {
+  test(`PM2.5 ${pm25} converts exactly to AQI ${aqi} and ${category}`, () => {
+    const result = engine.pm25ToAqi(pm25);
+    assert.equal(result.aqi, aqi);
+    assert.equal(result.category, category);
+    assert.equal(result.concentrationTruncated, pm25);
+    assert.equal(result.colorToken.length > 0, true);
+  });
+}
+
+test("PM2.5 conversion truncates concentration to one decimal before interpolation", () => {
+  const cases = [
+    [9.09, 9.0, 50],
+    [9.099999, 9.0, 50],
+    [35.449, 35.4, 100],
+    [55.449, 55.4, 150],
+    [225.499, 225.4, 300],
+    [325.499, 325.4, 500]
+  ];
+  for (const [input, truncated, aqi] of cases) {
+    const result = engine.pm25ToAqi(input);
+    assert.equal(result.concentrationTruncated, truncated);
+    assert.equal(result.aqi, aqi);
+  }
+});
+
+test("piecewise interpolation matches hand-computed midpoint values", () => {
+  const cases = [
+    [4.5, 25],
+    [22.2, 75],
+    [45.4, 125],
+    [90.4, 175.46494992846925],
+    [175.4, 250.44944944944942],
+    [275.4, 400]
+  ];
+  for (const [pm25, expected] of cases) {
+    const result = engine.pm25ToAqi(pm25);
+    assertClose(result.aqiExact, expected, 0.51, `AQI exact for ${pm25}`);
+    assert.equal(result.aqi, Math.round(result.aqiExact));
+  }
+});
+
+test("AQI inverse conversion exactly recovers category endpoints", () => {
+  for (const [pm25, aqi] of boundaryCases) {
+    const inverse = engine.aqiToPm25(aqi);
+    assertClose(inverse.pm25, pm25, 1e-9, `inverse endpoint ${aqi}`);
+    assert.equal(inverse.aqiInput, aqi);
+  }
+});
+
+test("PM2.5 to AQI to PM2.5 round-trips one-decimal concentrations", () => {
+  const samples = [0, 0.5, 1.2, 4.5, 8.9, 9, 9.1, 12.3, 22.2, 35.4, 35.5, 44.4, 55.4, 55.5, 75.5, 125.4, 125.5, 160.5, 225.4, 225.5, 250.5, 325.4];
+  for (const sample of samples) {
+    const forward = engine.pm25ToAqi(sample);
+    const inverse = engine.aqiToPm25(forward.aqiExact);
+    assertClose(inverse.pm25, sample, 1e-9, `round trip ${sample}`);
+    assert.equal(forward.category, inverse.category);
+  }
+});
+
+test("hazardous extrapolation beyond AQI 500 follows the final EPA segment slope", () => {
+  const high = engine.pm25ToAqi(400);
+  assert.equal(high.category, "Hazardous");
+  assert.equal(high.aqi, 649);
+  assertClose(high.aqiExact, 648.6026026026027, 1e-9);
+  const inverse = engine.aqiToPm25(600);
+  assertClose(inverse.pm25, 375.6010050251256, 1e-9);
+});
+
+test("AQI converters reject negative and nonfinite input", () => {
+  for (const bad of [-1, NaN, Infinity, -Infinity]) {
+    assert.throws(() => engine.pm25ToAqi(bad), /PM2\.5/);
+    assert.throws(() => engine.aqiToPm25(bad), /AQI/);
+  }
+});
+
+test("unit conversion helpers are consistent", () => {
+  assertClose(engine.cfmToM3h(1), 1.69901079552, 1e-12);
+  assertClose(engine.m3hToCfm(1), 1 / 1.69901079552, 1e-12);
+  assertClose(engine.m3hToCfm(engine.cfmToM3h(240)), 240, 1e-9);
+  assertClose(engine.feetToMeters(10), 3.048, 1e-12);
+  assertClose(engine.metersToFeet(3.048), 10, 1e-9);
+});
+
+test("imperial room volume and eACH formula are exact", () => {
+  const result = simulate({ cleaners: [{ type: "commercial_small", count: 1 }] });
+  assertClose(result.room.volumeFt3, 800, 1e-9);
+  assertClose(result.room.volumeM3, 800 * 0.028316846592, 1e-9);
+  assertClose(result.fleet.equivalentAirChangesPerHour, (120 * 60) / 800, 1e-12);
+  assert.equal(result.fleet.meetsCleanRoomTarget, true);
+});
+
+test("mass-balance loss rate and steady state match closed-form arithmetic", () => {
+  const result = simulate({ cleaners: [{ type: "commercial_small", count: 1 }] });
+  const volumeM3 = 800 * 0.028316846592;
+  const each = (120 * 60) / 800;
+  const loss = 0.5 + 0.25 + each;
+  const expectedCss = (0.5 * 0.8 * 100) / loss;
+  assertClose(result.lossRatePerHour, loss, 1e-12);
+  assertClose(result.steadyState.pm25, expectedCss, 1e-9);
+  assert.equal(volumeM3 > 22 && volumeM3 < 23, true);
+});
+
+test("time series follows exact exponential solution at sampled minutes", () => {
+  const result = simulate({ cleaners: [{ type: "commercial_small", count: 1 }] });
+  const c0 = 100;
+  const l = result.lossRatePerHour;
+  const css = result.steadyState.pm25;
+  for (const minute of [0, 1, 15, 30, 60, 90, 120, 180]) {
+    const expected = css + ((c0 - css) * Math.exp(-l * (minute / 60)));
+    const point = result.series[minute];
+    assertClose(point.filteredPm25, expected, 1e-9, `exact concentration minute ${minute}`);
+    assert.equal(point.minute, minute);
+  }
+});
+
+test("steady state is the limit approached by the exact exponential solution", () => {
+  const result = simulate({ cleaners: [{ type: "commercial_small", count: 1 }], durationMinutes: 360 });
+  const end = result.series[360].filteredPm25;
+  const mid = result.series[180].filteredPm25;
+  assert.ok(Math.abs(end - result.steadyState.pm25) < Math.abs(mid - result.steadyState.pm25));
+  assert.ok(Math.abs(end - result.steadyState.pm25) < 0.00001);
+});
+
+test("higher CADR lowers steady state, end concentration, and time to Good", () => {
+  const small = simulate({ cleaners: [{ type: "commercial_small", count: 1 }] });
+  const medium = simulate({ cleaners: [{ type: "commercial_medium", count: 1 }] });
+  const large = simulate({ cleaners: [{ type: "commercial_large", count: 1 }] });
+  assert.ok(medium.fleet.totalCadrCfm > small.fleet.totalCadrCfm);
+  assert.ok(large.fleet.totalCadrCfm > medium.fleet.totalCadrCfm);
+  assert.ok(medium.steadyState.pm25 < small.steadyState.pm25);
+  assert.ok(large.steadyState.pm25 < medium.steadyState.pm25);
+  assert.ok(medium.end.filteredPm25 < small.end.filteredPm25);
+  assert.ok(large.end.filteredPm25 < medium.end.filteredPm25);
+  assert.ok(medium.times.goodMinutes < small.times.goodMinutes);
+  assert.ok(large.times.goodMinutes < medium.times.goodMinutes);
+});
+
+test("tighter envelope lowers steady-state concentration with the same purifier", () => {
+  const tight = simulate({ envelope: "tight", penetrationFactor: 0.7, cleaners: [{ type: "commercial_small", count: 1 }] });
+  const average = simulate({ envelope: "average", penetrationFactor: 0.8, cleaners: [{ type: "commercial_small", count: 1 }] });
+  const leaky = simulate({ envelope: "leaky", penetrationFactor: 0.9, cleaners: [{ type: "commercial_small", count: 1 }] });
+  assert.ok(tight.steadyState.pm25 < average.steadyState.pm25);
+  assert.ok(average.steadyState.pm25 < leaky.steadyState.pm25);
+});
+
+test("multiple purifiers add CADR, watts, and cost linearly", () => {
+  const result = simulate({ cleaners: [{ type: "commercial_small", count: 2 }, { type: "single_filter_fan", count: 1 }] });
+  assertClose(result.fleet.totalCadrCfm, 420, 1e-9);
+  assertClose(result.fleet.totalWatts, 125, 1e-9);
+  assertClose(result.fleet.totalUpfrontCost, 270, 1e-9);
+  assert.equal(result.fleet.items.length, 2);
+});
+
+test("custom purifier accepts CFM or m3h input", () => {
+  const cfm = engine.normalizeCleaner({ type: "custom", count: 1, cfm: 100, watts: 40, upfrontCost: 100, replacementFilterCost: 20, filterIntervalMonths: 6 });
+  const metric = engine.normalizeCleaner({ type: "custom", count: 1, m3h: engine.cfmToM3h(100), watts: 40, upfrontCost: 100, replacementFilterCost: 20, filterIntervalMonths: 6 });
+  assertClose(metric.cfm, cfm.cfm, 1e-9);
+  assert.equal(cfm.kind, "custom");
+});
+
+test("Corsi-Rosenthal speed presets use specified CADR values", () => {
+  const medium = engine.normalizeCleaner({ type: "corsi_rosenthal", count: 1, speed: "medium" });
+  const high = engine.normalizeCleaner({ type: "corsi_rosenthal", count: 1, speed: "high" });
+  assert.equal(medium.cfm, 450);
+  assert.equal(high.cfm, 600);
+  assert.equal(medium.upfrontCost, 65);
+  assert.equal(medium.replacementFilterCost, 40);
+  assert.ok(high.watts > medium.watts);
+});
+
+test("metric room unit input gives equivalent volume and model output", () => {
+  const imperial = simulate({ cleaners: [{ type: "commercial_small", count: 1 }] });
+  const metric = simulate({
+    units: "metric",
+    room: { length: 3.048, width: 3.048, height: 2.4384 },
+    cleaners: [{ type: "commercial_small", count: 1 }]
+  });
+  assertClose(metric.room.volumeFt3, imperial.room.volumeFt3, 1e-7);
+  assertClose(metric.steadyState.pm25, imperial.steadyState.pm25, 1e-7);
+  assertClose(metric.fleet.equivalentAirChangesPerHour, imperial.fleet.equivalentAirChangesPerHour, 1e-7);
+});
+
+test("continuous indoor source contributes the exact source term to steady state", () => {
+  const noSource = simulate({ cleaners: [] });
+  const sourced = simulate({
+    cleaners: [],
+    indoorSource: { type: "custom", rateUgPerHour: 1000, continuous: true, startMinute: 0, durationMinutes: 0 }
+  });
+  const volumeM3 = 800 * 0.028316846592;
+  const expectedIncrease = (1000 / volumeM3) / sourced.lossRatePerHour;
+  assertClose(sourced.steadyState.pm25 - noSource.steadyState.pm25, expectedIncrease, 1e-9);
+  assert.equal(sourced.steadyState.sourceRateUgPerHour, 1000);
+});
+
+test("timed source spike rises during emission and decays after shutoff", () => {
+  const result = simulate({
+    outdoorPm25: 0,
+    initialIndoorPm25: 0,
+    cleaners: [],
+    indoorSource: { type: "custom", rateUgPerHour: 6000, continuous: false, startMinute: 30, durationMinutes: 30 }
+  });
+  assertClose(result.series[0].filteredPm25, 0, 1e-12);
+  assertClose(result.series[29].filteredPm25, 0, 1e-12);
+  assert.ok(result.series[40].filteredPm25 > 0);
+  assert.ok(result.series[60].filteredPm25 > result.series[40].filteredPm25);
+  assert.ok(result.series[120].filteredPm25 < result.series[60].filteredPm25);
+  assert.equal(result.series[40].sourceActive, true);
+  assert.equal(result.series[60].sourceActive, false);
+});
+
+test("time to threshold is zero when initial concentration already meets it", () => {
+  const result = simulate({ outdoorPm25: 5, initialIndoorPm25: 5, cleaners: [] });
+  assert.equal(result.times.goodMinutes, 0);
+  assert.equal(result.times.moderateMinutes, 0);
+});
+
+test("time to threshold is null when the room never reaches it", () => {
+  const result = simulate({ outdoorPm25: 200, initialIndoorPm25: 200, cleaners: [], envelope: "leaky", penetrationFactor: 0.9 });
+  assert.equal(result.times.goodMinutes, null);
+  assert.equal(result.times.moderateMinutes, null);
+});
+
+test("time to threshold crosses within one minute of sampled series", () => {
+  const result = simulate({ cleaners: [{ type: "commercial_small", count: 1 }] });
+  const t = result.times.goodMinutes;
+  assert.ok(t > 0);
+  const before = result.series[Math.max(0, Math.floor(t) - 1)].filteredPm25;
+  const after = result.series[Math.min(result.end.minute, Math.ceil(t) + 1)].filteredPm25;
+  assert.ok(before > 9 || after <= 9.05);
+});
+
+test("validation rejects invalid room, envelope, penetration, source, and purifier values", () => {
+  const badRoom = engine.validateInput(baseInput({ room: { length: 0 } }));
+  assert.ok(badRoom.some((error) => error.includes("Room length")));
+  const badEnvelope = engine.validateInput(baseInput({ envelope: "custom", customAch: 0 }));
+  assert.ok(badEnvelope.some((error) => error.includes("Custom infiltration")));
+  const badPenetration = engine.validateInput(baseInput({ penetrationFactor: 0.95 }));
+  assert.ok(badPenetration.some((error) => error.includes("penetration factor")));
+  const badSource = engine.validateInput(baseInput({ indoorSource: { type: "custom", rateUgPerHour: 0, continuous: true } }));
+  assert.ok(badSource.some((error) => error.includes("custom indoor source")));
+  const badAqi = engine.validateInput(baseInput({ outdoorMode: "aqi", outdoorAqi: -1 }));
+  assert.ok(badAqi.some((error) => error.includes("Outdoor AQI")));
+  const badUnits = engine.validateInput(baseInput({ units: "yards" }));
+  assert.ok(badUnits.some((error) => error.includes("Units")));
+  const badOutdoorMode = engine.validateInput(baseInput({ outdoorMode: "ppm" }));
+  assert.ok(badOutdoorMode.some((error) => error.includes("Outdoor input mode")));
+  const badCleaner = engine.validateInput(baseInput({ cleaners: [{ type: "missing", count: 1 }] }));
+  assert.ok(badCleaner.some((error) => error.includes("Unknown purifier")));
+  assert.ok(badCleaner.some((error) => error.startsWith("Purifier 1:")));
+  assert.throws(() => engine.normalizeCleaner({ type: "missing", count: 1 }), /Unknown purifier/);
+});
+
+test("replacement filter count handles exact five-year interval boundaries", () => {
+  assert.equal(engine.replacementCount(60, 6), 9);
+  assert.equal(engine.replacementCount(60, 12), 4);
+  assert.equal(engine.replacementCount(60, 4), 14);
+  assert.equal(engine.replacementCount(60, 7), 8);
+  assert.equal(engine.replacementCount(0, 6), 0);
+});
+
+test("five-year economics match explicit arithmetic for medium HEPA", () => {
+  const analysis = engine.analyzeEconomics({
+    years: 5,
+    hoursPerDay: 12,
+    electricityRatePerKwh: 0.16,
+    cleaners: [{ type: "commercial_medium", count: 1 }]
+  });
+  const entry = analysis.entries[0];
+  assert.equal(entry.replacementFilterCount, 4);
+  assertClose(entry.upfrontCost, 220, 1e-9);
+  assertClose(entry.replacementFilterCost, 240, 1e-9);
+  assertClose(entry.electricityKwh, 1314, 1e-9);
+  assertClose(entry.electricityCost, 210.24, 1e-9);
+  assertClose(entry.totalCost, 670.24, 1e-9);
+  assertClose(entry.costPer100Cfm, 670.24 * 100 / 240, 1e-9);
+});
+
+test("five-year economics match explicit arithmetic for a Corsi-Rosenthal box", () => {
+  const analysis = engine.analyzeEconomics({
+    years: 5,
+    hoursPerDay: 12,
+    electricityRatePerKwh: 0.16,
+    cleaners: [{ type: "corsi_rosenthal", count: 1, speed: "medium" }]
+  });
+  const entry = analysis.entries[0];
+  assert.equal(entry.replacementFilterCount, 9);
+  assertClose(entry.upfrontCost, 65, 1e-9);
+  assertClose(entry.replacementFilterCost, 360, 1e-9);
+  assertClose(entry.electricityKwh, 1642.5, 1e-9);
+  assertClose(entry.electricityCost, 262.8, 1e-9);
+  assertClose(entry.totalCost, 687.8, 1e-9);
+  assertClose(entry.costPer100Cfm, 687.8 * 100 / 450, 1e-9);
+});
+
+test("DIY box beats commercial HEPA cost per 100 CFM and equalized five-year family cost", () => {
+  const comparison = engine.compareCorsiRosenthalVsCommercial({ hoursPerDay: 12, electricityRatePerKwh: 0.16 });
+  assert.ok(comparison.family.diy.costPer100Cfm < comparison.family.commercial.costPer100Cfm);
+  assert.ok(comparison.family.costPer100CfmSavings > 100);
+  assert.ok(comparison.family.totalCostSavings > 600);
+  assert.equal(comparison.family.matchedCommercialCount, 2);
+  assert.ok(comparison.family.percentSavingsPer100Cfm > 40);
+  assert.ok(comparison.school.diy.costPer100Cfm < comparison.school.commercial.costPer100Cfm);
+  assert.ok(comparison.school.totalCostSavings > 500);
+});
+
+test("purifier count scales economics without changing cost per 100 CFM", () => {
+  const one = engine.analyzeEconomics({ cleaners: [{ type: "commercial_medium", count: 1 }] }).entries[0];
+  const two = engine.analyzeEconomics({ cleaners: [{ type: "commercial_medium", count: 2 }] }).entries[0];
+  assertClose(two.totalCost, one.totalCost * 2, 1e-9);
+  assertClose(two.costPer100Cfm, one.costPer100Cfm, 1e-9);
+  assertClose(two.totalCadrCfm, one.totalCadrCfm * 2, 1e-9);
+});
+
+test("economics treats an explicitly empty fleet as empty and rejects invalid CR speed", () => {
+  const empty = engine.analyzeEconomics({ cleaners: [] });
+  assert.equal(empty.entries.length, 0);
+  assert.equal(empty.totalCost, 0);
+  assert.equal(empty.totalCadrCfm, 0);
+  const invalid = engine.validateInput(baseInput({ cleaners: [{ type: "corsi_rosenthal", count: 1, speed: "turbo" }] }));
+  assert.ok(invalid.some((error) => error.includes("medium or high")));
+});
+
+test("Corsi-Rosenthal checklist includes parts, shroud, arrows, and fused UL-listed fan safety", () => {
+  const checklist = engine.corsiRosenthalChecklist();
+  assert.ok(checklist.length >= 8);
+  const text = checklist.map((item) => `${item.title} ${item.detail}`).join(" ").toLowerCase();
+  assert.match(text, /four 20 by 20 inch merv-13 filters/);
+  assert.match(text, /cardboard shroud/);
+  assert.match(text, /airflow boost/);
+  assert.match(text, /ul-listed/);
+  assert.match(text, /fused/);
+  assert.match(text, /arrows/);
+  assert.match(text, /duct tape/);
+  checklist.forEach((item, index) => {
+    assert.equal(item.step, index + 1);
+    assert.ok(item.title.length > 4);
+    assert.ok(item.detail.length > 40);
+  });
+});
+
+test("mask protection estimator applies exact reduction fractions", () => {
+  const cases = [
+    ["none", 0],
+    ["cloth", 0.25],
+    ["surgical", 0.55],
+    ["kn95", 0.85],
+    ["n95", 0.95]
+  ];
+  for (const [id, reduction] of cases) {
+    const result = engine.estimateMaskProtection(100, id);
+    assert.equal(result.mask, id);
+    assert.equal(result.reduction, reduction);
+    assertClose(result.effectivePm25, 100 * (1 - reduction), 1e-12);
+    assert.equal(result.effectiveAqi, engine.pm25ToAqi(100 * (1 - reduction)).aqi);
+    assert.equal(result.reductionPercent, reduction * 100);
+  }
+});
+
+test("mask set returns indoor and outdoor estimates for all five mask types", () => {
+  const rows = engine.estimateMaskSet(120, 30);
+  assert.equal(rows.length, 5);
+  assert.deepEqual(rows.map((row) => row.mask), ["none", "cloth", "surgical", "kn95", "n95"]);
+  for (const row of rows) {
+    assertClose(row.outdoor.effectivePm25, 120 * (1 - row.reduction), 1e-12);
+    assertClose(row.indoor.effectivePm25, 30 * (1 - row.reduction), 1e-12);
+    assert.equal(typeof row.note, "string");
+    assert.ok(row.note.length > 10);
+  }
+});
+
+test("all five required starter scenarios exist with expected identities", () => {
+  const scenarios = engine.getStarterScenarios();
+  assert.equal(scenarios.length, 5);
+  assert.deepEqual(scenarios.map((scenario) => scenario.id), [
+    "wildfire-bedroom-hepa",
+    "school-cr-classroom",
+    "leaky-apartment-warning",
+    "woodsmoke-stove-spike",
+    "asthma-clean-room-target"
+  ]);
+  assert.match(scenarios[0].subtitle, /AQI 220/);
+  assert.match(scenarios[1].subtitle, /AQI 165/);
+  assert.match(scenarios[2].subtitle, /AQI 185/);
+  assert.match(scenarios[3].subtitle, /gas stove/i);
+  assert.match(scenarios[4].subtitle, /5/);
+});
+
+test("starter scenario definitions validate and run without errors", () => {
+  for (const scenario of engine.getStarterScenarios()) {
+    assert.deepEqual(engine.validateInput(scenario.input), [], scenario.id);
+    const run = engine.runScenario(scenario.id);
+    assert.equal(run.scenario.id, scenario.id);
+    assert.equal(run.result.series.length, 181);
+    assert.ok(run.result.room.volumeFt3 > 0);
+    assert.ok(run.result.outdoor.aqi > 0);
+    assert.ok(Number.isFinite(run.result.steadyState.pm25));
+    assert.ok(run.result.end.filteredPm25 >= 0);
+    assert.ok(run.result.percentReductionAtEnd >= 0);
+  }
+});
+
+test("wildfire bedroom scenario uses medium HEPA and reaches Good within the window", () => {
+  const result = engine.runScenario("wildfire-bedroom-hepa").result;
+  assert.equal(result.input.outdoorAqi, 220);
+  assert.equal(result.fleet.items[0].type, "commercial_medium");
+  assert.equal(result.fleet.totalCadrCfm, 240);
+  assert.ok(result.times.goodMinutes !== null);
+  assert.ok(result.times.goodMinutes <= 180);
+  assert.ok(result.percentReductionAtEnd > 90);
+});
+
+test("school classroom scenario uses two Corsi-Rosenthal boxes and meets 5 eACH", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  assert.equal(result.fleet.items[0].type, "corsi_rosenthal");
+  assert.equal(result.fleet.items[0].count, 2);
+  assert.equal(result.fleet.totalCadrCfm, 900);
+  assert.ok(result.fleet.equivalentAirChangesPerHour >= 5);
+  assert.equal(result.fleet.meetsCleanRoomTarget, true);
+});
+
+test("leaky apartment scenario is an unfiltered warning with zero CADR", () => {
+  const result = engine.runScenario("leaky-apartment-warning").result;
+  assert.equal(result.fleet.totalCadrCfm, 0);
+  assert.equal(result.fleet.equivalentAirChangesPerHour, 0);
+  assert.equal(result.times.goodMinutes, null);
+  assert.equal(result.percentReductionAtEnd, 0);
+  assert.ok(result.steadyState.pm25 > 35.4);
+});
+
+test("woodsmoke scenario has a gas stove spike that raises then releases indoor PM2.5", () => {
+  const result = engine.runScenario("woodsmoke-stove-spike").result;
+  assert.equal(result.input.indoorSource.type, "gas_stove");
+  assert.equal(result.series[30].sourceActive, true);
+  assert.equal(result.series[60].sourceActive, false);
+  assert.ok(result.series[60].filteredPm25 > result.series[20].filteredPm25);
+  assert.ok(result.series[180].filteredPm25 < result.series[60].filteredPm25);
+  assert.ok(result.steadyStateDuringSource.pm25 > result.steadyState.pm25);
+});
+
+test("asthma scenario verifies at least 5 eACH", () => {
+  const result = engine.runScenario("asthma-clean-room-target").result;
+  assert.ok(result.fleet.equivalentAirChangesPerHour >= 5);
+  assert.equal(result.fleet.meetsCleanRoomTarget, true);
+  assert.ok(result.times.goodMinutes !== null);
+  assert.ok(result.end.filteredPm25 <= 9.1);
+});
+
+test("CSV escaping neutralizes spreadsheet formula injection", () => {
+  const dangerous = ["=1+1", "+2+2", "-3+1", "@SUM(1,2)"];
+  for (const value of dangerous) {
+    const escaped = engine.csvEscape(value);
+    const unwrapped = escaped.startsWith('"') && escaped.endsWith('"') ? escaped.slice(1, -1) : escaped;
+    assert.equal(unwrapped.startsWith("'"), true, value);
+    assert.equal(unwrapped[1], value[0]);
+  }
+  assert.equal(engine.csvEscape("plain"), "plain");
+  assert.equal(engine.csvEscape("a,b"), '"a,b"');
+  assert.equal(engine.csvEscape('say "hi"'), '"say ""hi"""');
+  assert.equal(engine.csvEscape("line\nbreak"), '"line\nbreak"');
+  assert.equal(engine.csvEscape(null), "");
+});
+
+test("time-series CSV has header, 181 data rows, and rounded numeric values", () => {
+  const result = simulate({ cleaners: [{ type: "commercial_small", count: 1 }] });
+  const csv = engine.exportTimeSeriesCsv(result);
+  const lines = csv.trimEnd().split("\n");
+  assert.equal(lines.length, 182);
+  assert.equal(lines[0], "minute,filtered_pm25_ug_m3,filtered_aqi,filtered_category,unfiltered_pm25_ug_m3,unfiltered_aqi,unfiltered_category,indoor_source_active");
+  assert.equal(lines[1].startsWith("0,100,182,Unhealthy,100,182,Unhealthy,no"), true);
+  assert.equal(lines[181].startsWith("180,"), true);
+});
+
+test("cost CSV includes all economics fields and escaped labels", () => {
+  const analysis = engine.analyzeEconomics({ cleaners: [{ type: "commercial_medium", count: 1 }, { type: "corsi_rosenthal", count: 1 }] });
+  const csv = engine.exportEconomicsCsv(analysis);
+  const lines = csv.trimEnd().split("\n");
+  assert.equal(lines.length, 3);
+  assert.match(lines[0], /cost_per_100_cfm_usd/);
+  assert.match(lines[1], /Commercial HEPA, medium living room/);
+  assert.match(lines[2], /DIY Corsi-Rosenthal box/);
+});
+
+test("Markdown brief includes thresholds, eACH, target status, and safety limitation", () => {
+  const result = simulate({ cleaners: [{ type: "commercial_small", count: 1 }] });
+  const markdown = engine.exportMarkdownBrief(result);
+  assert.match(markdown, /# AirSafe clean-room action brief/);
+  assert.match(markdown, /9\.0 µg\/m³/);
+  assert.match(markdown, /35\.4 µg\/m³/);
+  assert.match(markdown, /Equivalent clean-air changes/);
+  assert.match(markdown, /does not replace medical advice/);
+  assert.equal(markdown.endsWith("\n"), true);
+});
+
+test("JSON backup export and strict restore round-trip valid input", () => {
+  const input = baseInput({ cleaners: [{ type: "corsi_rosenthal", count: 2, speed: "high" }] });
+  const exported = engine.exportSnapshot(input, { selectedScenario: "school-cr-classroom", theme: "dark" });
+  const parsed = JSON.parse(exported);
+  assert.equal(parsed.kind, "airsafe-snapshot");
+  assert.equal(parsed.schemaVersion, 1);
+  assert.equal(parsed.input.outdoorPm25Resolved, undefined);
+  assert.equal(parsed.input.cleaners[0].label, undefined);
+  assert.equal(parsed.input.cleaners[0].kind, undefined);
+  assert.equal(parsed.input.cleaners[0].cfmM3h, undefined);
+  assert.deepEqual(Object.keys(parsed.input.cleaners[0]).sort(), ["count", "speed", "type"]);
+  const restored = engine.restoreSnapshot(exported);
+  assert.equal(restored.selectedScenario, "school-cr-classroom");
+  assert.equal(restored.theme, "dark");
+  assert.equal(restored.input.cleaners[0].type, "corsi_rosenthal");
+  assert.equal(restored.input.cleaners[0].count, 2);
+  assert.equal(restored.input.cleaners[0].speed, "high");
+  assertClose(restored.input.room.length, 10, 1e-12);
+});
+
+test("JSON restore rejects invalid JSON, wrong kind, wrong version, extra fields, and bad values", () => {
+  const valid = JSON.parse(engine.exportSnapshot(baseInput()));
+  const cases = [];
+  cases.push(["not json", "not valid json"]);
+  const wrongKind = JSON.parse(JSON.stringify(valid));
+  wrongKind.kind = "other";
+  cases.push([wrongKind, "kind"]);
+  const wrongVersion = JSON.parse(JSON.stringify(valid));
+  wrongVersion.schemaVersion = 2;
+  cases.push([wrongVersion, "schemaVersion"]);
+  const extra = JSON.parse(JSON.stringify(valid));
+  extra.unexpected = true;
+  cases.push([extra, "unsupported field"]);
+  const badInput = JSON.parse(JSON.stringify(valid));
+  badInput.input.penetrationFactor = 0.95;
+  cases.push([badInput, "Input invalid"]);
+  const badRoomExtra = JSON.parse(JSON.stringify(valid));
+  badRoomExtra.input.room.volumeFt3 = 800;
+  cases.push([badRoomExtra, "room has unsupported field"]);
+  const badCleanerExtra = JSON.parse(JSON.stringify(valid));
+  badCleanerExtra.input.cleaners = [{ type: "commercial_medium", count: 1, label: "derived" }];
+  cases.push([badCleanerExtra, "cleaner 1 has unsupported field"]);
+  const badSourceExtra = JSON.parse(JSON.stringify(valid));
+  badSourceExtra.input.indoorSource.label = "derived";
+  cases.push([badSourceExtra, "indoorSource has unsupported field"]);
+  const badScenario = JSON.parse(JSON.stringify(valid));
+  badScenario.selectedScenario = "missing";
+  cases.push([badScenario, "selectedScenario"]);
+  const badTheme = JSON.parse(JSON.stringify(valid));
+  badTheme.theme = "blue";
+  cases.push([badTheme, "theme"]);
+  for (const [payload, pattern] of cases) {
+    assert.throws(() => engine.restoreSnapshot(typeof payload === "string" ? payload : JSON.stringify(payload)), new RegExp(pattern, "i"));
+  }
+});
+
+test("snapshot validation reports errors instead of throwing for well-formed JSON objects", () => {
+  const valid = JSON.parse(engine.exportSnapshot(baseInput()));
+  valid.kind = "wrong";
+  const errors = engine.validateSnapshot(valid);
+  assert.ok(errors.length > 0);
+  assert.ok(errors.some((error) => error.includes("kind")));
+});
+
+test("exported snapshot remains valid after unit conversion and custom purifier input", () => {
+  const input = baseInput({
+    units: "metric",
+    room: { length: 4, width: 3, height: 2.7 },
+    cleaners: [{ type: "custom", count: 1, cfm: 150, watts: 45, upfrontCost: 100, replacementFilterCost: 30, filterIntervalMonths: 8 }]
+  });
+  const exported = engine.exportSnapshot(input);
+  const restored = engine.restoreSnapshot(exported);
+  assert.equal(restored.input.units, "metric");
+  assert.equal(restored.input.cleaners[0].type, "custom");
+  assertClose(restored.input.cleaners[0].cfm, 150, 1e-9);
+});
+
+test("UI contains required interactive sections and export controls", () => {
+  const html = readProjectFile("index.html");
+  for (const id of [
+    "scenarioList",
+    "unitsImperial",
+    "unitsMetric",
+    "roomLength",
+    "outdoorMode",
+    "envelopeSelect",
+    "penetrationFactor",
+    "depositionRate",
+    "sourceType",
+    "fleetList",
+    "addCleanerButton",
+    "downloadTimeCsvButton",
+    "downloadCostCsvButton",
+    "copyMarkdownButton",
+    "downloadJsonButton",
+    "restoreJsonInput",
+    "decayChart",
+    "costChart",
+    "maskGrid",
+    "buildChecklist",
+    "printBrief"
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), id);
+  }
+});
+
+test("app renders both required inline SVG visualizations", () => {
+  const app = readProjectFile("src/app.js");
+  assert.match(app, /renderDecayChart/);
+  assert.match(app, /renderCostChart/);
+  assert.match(app, /unfiltered-path/);
+  assert.match(app, /filtered-path/);
+  assert.match(app, /Safe in/);
+  assert.match(app, /cost-bar/);
+});
+
+test("app includes localStorage autosave and file-protocol-safe service worker registration", () => {
+  const app = readProjectFile("src/app.js");
+  assert.match(app, /localStorage\.setItem/);
+  assert.match(app, /localStorage\.getItem/);
+  assert.match(app, /serviceWorker" in navigator/);
+  assert.match(app, /navigator\.serviceWorker\.register\("sw\.js"\)/);
+});
+
+test("app prevents accidental form submission and preserves system theme choice", () => {
+  const app = readProjectFile("src/app.js");
+  assert.match(app, /plannerForm\.addEventListener\("submit"/);
+  assert.match(app, /event\.preventDefault\(\)/);
+  assert.match(app, /prefers-color-scheme: dark/);
+  assert.match(app, /meta\[name="theme-color"\]/);
+});
+
+test("app clears stale forecasts and exports when inputs become invalid", () => {
+  const app = readProjectFile("src/app.js");
+  assert.match(app, /function renderInputError/);
+  assert.match(app, /currentResult = null/);
+  assert.match(app, /renderInputError\(errors\[0\]\)/);
+  assert.match(app, /forecast paused/);
+  assert.match(app, /aria-invalid/);
+});
+
+test("CSS includes reduced-motion and focus-not-obscured support", () => {
+  const css = readProjectFile("styles.css");
+  assert.match(css, /prefers-reduced-motion:\s*reduce/);
+  assert.match(css, /scroll-margin-top:\s*90px/);
+  assert.match(css, /\.file-restore:focus-within/);
+  assert.match(css, /\.content-column\s*\{\s*display:\s*contents/);
+});
+
+test("starter scenario objects are defensive copies", () => {
+  const first = engine.getScenario("wildfire-bedroom-hepa");
+  first.input.room.length = 999;
+  const second = engine.getScenario("wildfire-bedroom-hepa");
+  assert.equal(second.input.room.length, 12);
+});
+
+test("engine constants expose exact required purifier CADR presets", () => {
+  assert.equal(engine.CLEANER_PRESETS.commercial_small.cfm, 120);
+  assert.equal(engine.CLEANER_PRESETS.commercial_medium.cfm, 240);
+  assert.equal(engine.CLEANER_PRESETS.commercial_large.cfm, 380);
+  assert.equal(engine.CLEANER_PRESETS.commercial_classroom.cfm, 450);
+  assert.equal(engine.CLEANER_PRESETS.corsi_rosenthal.cfmMedium, 450);
+  assert.equal(engine.CLEANER_PRESETS.corsi_rosenthal.cfmHigh, 600);
+  assert.equal(engine.CLEANER_PRESETS.single_filter_fan.cfm, 180);
+});

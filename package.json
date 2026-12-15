@@ -1,0 +1,21 @@
+{
+  "name": "airsafe",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Offline-first wildfire smoke, indoor air quality, mask, and DIY Corsi-Rosenthal clean-room planner.",
+  "scripts": {
+    "check": "node --check src/air_engine.js && node --check src/app.js && node --check sw.js && node --check tests/airsafe.test.mjs",
+    "test": "node --test tests/airsafe.test.mjs"
+  },
+  "keywords": [
+    "wildfire-smoke",
+    "indoor-air-quality",
+    "corsi-rosenthal",
+    "offline-first",
+    "public-health"
+  ],
+  "license": "UNLICENSED",
+  "dependencies": {},
+  "devDependencies": {}
+}

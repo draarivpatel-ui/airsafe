@@ -1,0 +1,1559 @@
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) {
+    module.exports = api;
+  }
+  root.AirSafeEngine = api;
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  "use strict";
+
+  const SCHEMA_VERSION = 1;
+  const SNAPSHOT_KIND = "airsafe-snapshot";
+  const FT3_PER_M3 = 35.31466672148859;
+  const M3_PER_FT3 = 0.028316846592;
+  const M3H_PER_CFM = 1.69901079552;
+  const CFM_PER_M3H = 1 / M3H_PER_CFM;
+  const GOOD_THRESHOLD_PM25 = 9.0;
+  const MODERATE_THRESHOLD_PM25 = 35.4;
+  const CLEAN_ROOM_TARGET_EACH = 5;
+
+  const PM25_AQI_BREAKPOINTS = deepFreeze([
+    {
+      cLow: 0.0,
+      cHigh: 9.0,
+      aqiLow: 0,
+      aqiHigh: 50,
+      category: "Good",
+      colorToken: "good",
+      color: "#00e400",
+      healthGuidance: "Air quality is satisfactory and poses little or no risk.",
+      sensitiveGuidance: "People with asthma, children, and older adults can usually continue normal outdoor activity."
+    },
+    {
+      cLow: 9.1,
+      cHigh: 35.4,
+      aqiLow: 51,
+      aqiHigh: 100,
+      category: "Moderate",
+      colorToken: "moderate",
+      color: "#ffff00",
+      healthGuidance: "Air quality is acceptable, though unusually sensitive people should consider reducing prolonged or heavy exertion.",
+      sensitiveGuidance: "People with asthma, children, and older adults should watch for coughing, wheeze, or shortness of breath."
+    },
+    {
+      cLow: 35.5,
+      cHigh: 55.4,
+      aqiLow: 101,
+      aqiHigh: 150,
+      category: "Unhealthy for Sensitive Groups",
+      colorToken: "usg",
+      color: "#ff7e00",
+      healthGuidance: "Sensitive groups should reduce prolonged or heavy outdoor exertion.",
+      sensitiveGuidance: "People with asthma, children, and older adults should move activity indoors and use clean air when possible."
+    },
+    {
+      cLow: 55.5,
+      cHigh: 125.4,
+      aqiLow: 151,
+      aqiHigh: 200,
+      category: "Unhealthy",
+      colorToken: "unhealthy",
+      color: "#ff0000",
+      healthGuidance: "Everyone may begin to experience health effects; sensitive groups may experience more serious effects.",
+      sensitiveGuidance: "People with asthma, children, and older adults should avoid outdoor exertion and remain in a cleaner indoor room."
+    },
+    {
+      cLow: 125.5,
+      cHigh: 225.4,
+      aqiLow: 201,
+      aqiHigh: 300,
+      category: "Very Unhealthy",
+      colorToken: "very-unhealthy",
+      color: "#8f3f97",
+      healthGuidance: "Health alert: the risk of health effects is increased for everyone.",
+      sensitiveGuidance: "People with asthma, children, and older adults should stay indoors with filtration and avoid all outdoor exertion."
+    },
+    {
+      cLow: 225.5,
+      cHigh: 325.4,
+      aqiLow: 301,
+      aqiHigh: 500,
+      category: "Hazardous",
+      colorToken: "hazardous",
+      color: "#7e0023",
+      healthGuidance: "Emergency conditions: everyone is more likely to be affected.",
+      sensitiveGuidance: "People with asthma, children, and older adults should remain in a filtered clean room and seek medical advice for symptoms."
+    }
+  ]);
+
+  const ENVELOPE_PRESETS = deepFreeze({
+    tight: { id: "tight", label: "Tight newer envelope", ach: 0.25 },
+    average: { id: "average", label: "Average envelope", ach: 0.5 },
+    leaky: { id: "leaky", label: "Leaky older envelope", ach: 1.1 }
+  });
+
+  const CLEANER_PRESETS = deepFreeze({
+    commercial_small: {
+      id: "commercial_small",
+      label: "Commercial HEPA, small bedroom",
+      kind: "commercial",
+      cfm: 120,
+      watts: 35,
+      upfrontCost: 120,
+      replacementFilterCost: 35,
+      filterIntervalMonths: 12,
+      description: "Compact commercial HEPA purifier for a bedroom."
+    },
+    commercial_medium: {
+      id: "commercial_medium",
+      label: "Commercial HEPA, medium living room",
+      kind: "commercial",
+      cfm: 240,
+      watts: 60,
+      upfrontCost: 220,
+      replacementFilterCost: 60,
+      filterIntervalMonths: 12,
+      description: "Commercial HEPA purifier for a living room or large bedroom."
+    },
+    commercial_large: {
+      id: "commercial_large",
+      label: "Commercial HEPA, large open plan",
+      kind: "commercial",
+      cfm: 380,
+      watts: 90,
+      upfrontCost: 360,
+      replacementFilterCost: 90,
+      filterIntervalMonths: 12,
+      description: "High capacity commercial HEPA purifier for open plan spaces."
+    },
+    commercial_classroom: {
+      id: "commercial_classroom",
+      label: "Commercial HEPA, school classroom",
+      kind: "commercial",
+      cfm: 450,
+      watts: 110,
+      upfrontCost: 450,
+      replacementFilterCost: 110,
+      filterIntervalMonths: 12,
+      description: "Classroom-sized commercial HEPA purifier."
+    },
+    corsi_rosenthal: {
+      id: "corsi_rosenthal",
+      label: "DIY Corsi-Rosenthal box",
+      kind: "diy",
+      cfmMedium: 450,
+      cfmHigh: 600,
+      wattsMedium: 75,
+      wattsHigh: 95,
+      upfrontCost: 65,
+      replacementFilterCost: 40,
+      filterIntervalMonths: 6,
+      description: "Four 20 by 20 inch MERV-13 filters plus a 20 inch box fan."
+    },
+    single_filter_fan: {
+      id: "single_filter_fan",
+      label: "Single-filter box fan, MERV-13",
+      kind: "diy",
+      cfm: 180,
+      watts: 55,
+      upfrontCost: 30,
+      replacementFilterCost: 15,
+      filterIntervalMonths: 6,
+      description: "One MERV-13 furnace filter attached to a modern fused box fan."
+    },
+    custom: {
+      id: "custom",
+      label: "Custom purifier",
+      kind: "custom",
+      cfm: 150,
+      watts: 50,
+      upfrontCost: 100,
+      replacementFilterCost: 40,
+      filterIntervalMonths: 12,
+      description: "User-entered purifier performance and cost."
+    }
+  });
+
+  const SOURCE_PRESETS = deepFreeze({
+    none: { id: "none", label: "No indoor source", rateUgPerHour: 0 },
+    gas_stove: { id: "gas_stove", label: "Gas stove cooking spike", rateUgPerHour: 12000 },
+    candle: { id: "candle", label: "Burning candle spike", rateUgPerHour: 2500 },
+    incense: { id: "incense", label: "Burning incense spike", rateUgPerHour: 9000 },
+    custom: { id: "custom", label: "Custom indoor source", rateUgPerHour: 0 }
+  });
+
+  const MASK_TYPES = deepFreeze([
+    { id: "none", label: "No mask", reduction: 0, note: "No reduction in inhaled particle exposure." },
+    { id: "cloth", label: "Cloth mask", reduction: 0.25, note: "Highly variable fit and fabric; use only when nothing better is available." },
+    { id: "surgical", label: "Surgical mask", reduction: 0.55, note: "Better material filtration, but side leakage remains common." },
+    { id: "kn95", label: "Well-fitted KN95", reduction: 0.85, note: "A close facial seal matters more than the label alone." },
+    { id: "n95", label: "Fit-tested N95", reduction: 0.95, note: "Best protection in this list when fit-tested and worn consistently." }
+  ]);
+
+  const STARTER_SCENARIOS = deepFreeze([
+    {
+      id: "wildfire-bedroom-hepa",
+      title: "Wildfire Smoke Emergency",
+      subtitle: "AQI 220, bedroom plus medium HEPA",
+      audience: "Families",
+      input: {
+        units: "imperial",
+        room: { length: 12, width: 10, height: 8 },
+        outdoorMode: "aqi",
+        outdoorAqi: 220,
+        outdoorPm25: 0,
+        envelope: "average",
+        penetrationFactor: 0.8,
+        depositionRatePerHour: 0.25,
+        initialIndoorPm25: 80,
+        cleaners: [{ type: "commercial_medium", count: 1 }],
+        indoorSource: { type: "none", startMinute: 0, durationMinutes: 0, continuous: false },
+        durationMinutes: 180,
+        hoursPerDay: 12,
+        electricityRatePerKwh: 0.16
+      }
+    },
+    {
+      id: "school-cr-classroom",
+      title: "Public School Classroom",
+      subtitle: "AQI 165, two DIY Corsi-Rosenthal boxes",
+      audience: "Schools",
+      input: {
+        units: "imperial",
+        room: { length: 24, width: 30, height: 9 },
+        outdoorMode: "aqi",
+        outdoorAqi: 165,
+        outdoorPm25: 0,
+        envelope: "average",
+        penetrationFactor: 0.85,
+        depositionRatePerHour: 0.25,
+        initialIndoorPm25: 80,
+        cleaners: [{ type: "corsi_rosenthal", count: 2, speed: "medium" }],
+        indoorSource: { type: "none", startMinute: 0, durationMinutes: 0, continuous: false },
+        durationMinutes: 180,
+        hoursPerDay: 7,
+        electricityRatePerKwh: 0.14
+      }
+    },
+    {
+      id: "leaky-apartment-warning",
+      title: "Leaky 1940s Apartment Warning",
+      subtitle: "AQI 185 with no filtration",
+      audience: "Renters",
+      input: {
+        units: "imperial",
+        room: { length: 16, width: 14, height: 8 },
+        outdoorMode: "aqi",
+        outdoorAqi: 185,
+        outdoorPm25: 0,
+        envelope: "leaky",
+        penetrationFactor: 0.9,
+        depositionRatePerHour: 0.25,
+        initialIndoorPm25: null,
+        cleaners: [],
+        indoorSource: { type: "none", startMinute: 0, durationMinutes: 0, continuous: false },
+        durationMinutes: 180,
+        hoursPerDay: 12,
+        electricityRatePerKwh: 0.16
+      }
+    },
+    {
+      id: "woodsmoke-stove-spike",
+      title: "Winter Woodsmoke Inversion",
+      subtitle: "Woodsmoke outdoors plus a gas stove cooking spike",
+      audience: "Families",
+      input: {
+        units: "imperial",
+        room: { length: 15, width: 12, height: 8 },
+        outdoorMode: "aqi",
+        outdoorAqi: 132,
+        outdoorPm25: 0,
+        envelope: "tight",
+        penetrationFactor: 0.75,
+        depositionRatePerHour: 0.25,
+        initialIndoorPm25: 24,
+        cleaners: [{ type: "single_filter_fan", count: 1 }],
+        indoorSource: { type: "gas_stove", startMinute: 20, durationMinutes: 40, continuous: false },
+        durationMinutes: 180,
+        hoursPerDay: 10,
+        electricityRatePerKwh: 0.16
+      }
+    },
+    {
+      id: "asthma-clean-room-target",
+      title: "Asthma Clean-Room Target",
+      subtitle: "Verify at least 5 equivalent clean-air changes per hour",
+      audience: "Sensitive groups",
+      input: {
+        units: "imperial",
+        room: { length: 14, width: 12, height: 8 },
+        outdoorMode: "aqi",
+        outdoorAqi: 160,
+        outdoorPm25: 0,
+        envelope: "tight",
+        penetrationFactor: 0.7,
+        depositionRatePerHour: 0.25,
+        initialIndoorPm25: 55,
+        cleaners: [{ type: "commercial_medium", count: 1 }],
+        indoorSource: { type: "none", startMinute: 0, durationMinutes: 0, continuous: false },
+        durationMinutes: 180,
+        hoursPerDay: 16,
+        electricityRatePerKwh: 0.16
+      }
+    }
+  ]);
+
+  function deepFreeze(value) {
+    if (value && typeof value === "object" && !Object.isFrozen(value)) {
+      Object.freeze(value);
+      for (const key of Object.keys(value)) {
+        deepFreeze(value[key]);
+      }
+    }
+    return value;
+  }
+
+  function clone(value) {
+    return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+  }
+
+  function finiteNumber(value) {
+    return typeof value === "number" && Number.isFinite(value);
+  }
+
+  function asNumber(value) {
+    if (value === null || value === undefined || value === "") {
+      return NaN;
+    }
+    return Number(value);
+  }
+
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+  }
+
+  function roundTo(value, digits) {
+    const factor = Math.pow(10, digits);
+    return Math.round((value + Number.EPSILON) * factor) / factor;
+  }
+
+  function truncatePm25(value) {
+    if (!finiteNumber(value) || value < 0) {
+      throw new Error("PM2.5 concentration must be a finite number at or above zero.");
+    }
+    return Math.floor(value * 10 + 1e-9) / 10;
+  }
+
+  function breakpointForConcentration(truncatedConcentration) {
+    for (const bp of PM25_AQI_BREAKPOINTS) {
+      if (truncatedConcentration <= bp.cHigh) {
+        return bp;
+      }
+    }
+    return PM25_AQI_BREAKPOINTS[PM25_AQI_BREAKPOINTS.length - 1];
+  }
+
+  function breakpointForAqi(aqi) {
+    for (const bp of PM25_AQI_BREAKPOINTS) {
+      if (aqi <= bp.aqiHigh) {
+        return bp;
+      }
+    }
+    return PM25_AQI_BREAKPOINTS[PM25_AQI_BREAKPOINTS.length - 1];
+  }
+
+  function interpolateAqi(concentration, bp) {
+    const slope = (bp.aqiHigh - bp.aqiLow) / (bp.cHigh - bp.cLow);
+    return ((concentration - bp.cLow) * slope) + bp.aqiLow;
+  }
+
+  function pm25ToAqi(concentration) {
+    const truncated = truncatePm25(concentration);
+    const bp = breakpointForConcentration(truncated);
+    const exact = interpolateAqi(truncated, bp);
+    const rounded = Math.round(exact);
+    return {
+      aqi: rounded,
+      aqiExact: exact,
+      concentrationInput: concentration,
+      concentrationTruncated: truncated,
+      category: bp.category,
+      colorToken: bp.colorToken,
+      color: bp.color,
+      healthGuidance: bp.healthGuidance,
+      sensitiveGuidance: bp.sensitiveGuidance,
+      breakpoint: clone(bp)
+    };
+  }
+
+  function aqiToPm25(aqi) {
+    if (!finiteNumber(aqi) || aqi < 0) {
+      throw new Error("AQI must be a finite number at or above zero.");
+    }
+    const bp = breakpointForAqi(aqi);
+    const slope = (bp.aqiHigh - bp.aqiLow) / (bp.cHigh - bp.cLow);
+    const concentration = bp.cLow + ((aqi - bp.aqiLow) / slope);
+    return {
+      pm25: concentration,
+      aqiInput: aqi,
+      category: bp.category,
+      colorToken: bp.colorToken,
+      color: bp.color,
+      healthGuidance: bp.healthGuidance,
+      sensitiveGuidance: bp.sensitiveGuidance,
+      breakpoint: clone(bp)
+    };
+  }
+
+  function cfmToM3h(cfm) {
+    return cfm * M3H_PER_CFM;
+  }
+
+  function m3hToCfm(m3h) {
+    return m3h * CFM_PER_M3H;
+  }
+
+  function feetToMeters(feet) {
+    return feet * 0.3048;
+  }
+
+  function metersToFeet(meters) {
+    return meters / 0.3048;
+  }
+
+  function cleanerPresetIds() {
+    return Object.keys(CLEANER_PRESETS);
+  }
+
+  function getCleanerPreset(type) {
+    return CLEANER_PRESETS[type] || null;
+  }
+
+  function normalizeCleaner(input) {
+    const source = typeof input === "string" ? { type: input } : (input && typeof input === "object" ? input : {});
+    const type = source.type || source.id || "commercial_medium";
+    const preset = CLEANER_PRESETS[type];
+    if (!preset) {
+      throw new Error(`Unknown purifier type: ${type}`);
+    }
+    const countRaw = source.count === undefined ? 1 : asNumber(source.count);
+    const count = Math.floor(countRaw);
+    if (!Number.isFinite(countRaw) || count !== countRaw || count < 1 || count > 20) {
+      throw new Error("Purifier count must be a whole number from 1 through 20.");
+    }
+    let cfm;
+    let watts;
+    let upfrontCost;
+    let replacementFilterCost;
+    let filterIntervalMonths;
+    let speed = "medium";
+    if (type === "custom") {
+      cfm = finiteNumber(asNumber(source.cfm)) ? asNumber(source.cfm) : m3hToCfm(asNumber(source.m3h));
+      watts = asNumber(source.watts);
+      upfrontCost = asNumber(source.upfrontCost);
+      replacementFilterCost = asNumber(source.replacementFilterCost);
+      filterIntervalMonths = asNumber(source.filterIntervalMonths);
+    } else if (type === "corsi_rosenthal") {
+      if (source.speed !== undefined && source.speed !== null && source.speed !== "" && source.speed !== "medium" && source.speed !== "high") {
+        throw new Error("Corsi-Rosenthal fan speed must be medium or high.");
+      }
+      speed = source.speed === "high" ? "high" : "medium";
+      cfm = speed === "high" ? preset.cfmHigh : preset.cfmMedium;
+      watts = speed === "high" ? preset.wattsHigh : preset.wattsMedium;
+      upfrontCost = preset.upfrontCost;
+      replacementFilterCost = preset.replacementFilterCost;
+      filterIntervalMonths = preset.filterIntervalMonths;
+    } else {
+      speed = "standard";
+      cfm = preset.cfm;
+      watts = preset.watts;
+      upfrontCost = preset.upfrontCost;
+      replacementFilterCost = preset.replacementFilterCost;
+      filterIntervalMonths = preset.filterIntervalMonths;
+    }
+    const values = { cfm, watts, upfrontCost, replacementFilterCost, filterIntervalMonths };
+    for (const [key, value] of Object.entries(values)) {
+      if (!finiteNumber(value) || value < 0) {
+        throw new Error(`Purifier ${key} must be a finite nonnegative number.`);
+      }
+    }
+    if (cfm <= 0) {
+      throw new Error("Purifier CADR must be above zero.");
+    }
+    if (filterIntervalMonths <= 0) {
+      throw new Error("Replacement filter interval must be above zero months.");
+    }
+    return {
+      type,
+      id: type,
+      label: preset.label,
+      kind: preset.kind,
+      count,
+      speed,
+      cfm,
+      cfmM3h: cfmToM3h(cfm),
+      watts,
+      upfrontCost,
+      replacementFilterCost,
+      filterIntervalMonths,
+      description: preset.description
+    };
+  }
+
+  function normalizeCleanerFleet(cleaners) {
+    const list = Array.isArray(cleaners) ? cleaners : [];
+    return list.map((item, index) => {
+      try {
+        return normalizeCleaner(item);
+      } catch (error) {
+        throw new Error(`Purifier ${index + 1}: ${error.message}`);
+      }
+    });
+  }
+
+  function normalizeSource(input) {
+    const source = input && typeof input === "object" ? input : {};
+    const type = source.type || "none";
+    const preset = SOURCE_PRESETS[type];
+    if (!preset) {
+      throw new Error(`Unknown indoor source type: ${type}`);
+    }
+    const rate = source.rateUgPerHour === undefined || source.rateUgPerHour === null || source.rateUgPerHour === ""
+      ? preset.rateUgPerHour
+      : asNumber(source.rateUgPerHour);
+    const startMinute = source.startMinute === undefined ? 0 : asNumber(source.startMinute);
+    const durationMinutes = source.durationMinutes === undefined || source.durationMinutes === null || source.durationMinutes === ""
+      ? 0
+      : asNumber(source.durationMinutes);
+    const continuous = source.continuous === true;
+    return {
+      type,
+      label: preset.label,
+      rateUgPerHour: finiteNumber(rate) ? rate : NaN,
+      startMinute: finiteNumber(startMinute) ? startMinute : NaN,
+      durationMinutes: finiteNumber(durationMinutes) ? durationMinutes : NaN,
+      continuous
+    };
+  }
+
+  function defaultInput() {
+    return clone(STARTER_SCENARIOS[0].input);
+  }
+
+  function normalizeInput(input) {
+    const source = input && typeof input === "object" ? clone(input) : defaultInput();
+    const roomInput = source.room && typeof source.room === "object" ? source.room : {};
+    const units = source.units === undefined || source.units === null || source.units === "" ? "imperial" : source.units;
+    const room = {
+      length: asNumber(roomInput.length),
+      width: asNumber(roomInput.width),
+      height: asNumber(roomInput.height)
+    };
+    const outdoorMode = source.outdoorMode === undefined || source.outdoorMode === null || source.outdoorMode === "" ? "aqi" : source.outdoorMode;
+    const outdoorAqi = asNumber(source.outdoorAqi);
+    const outdoorPm25 = asNumber(source.outdoorPm25);
+    let pm25;
+    if (outdoorMode === "pm25") {
+      pm25 = outdoorPm25;
+    } else if (outdoorMode === "aqi") {
+      pm25 = finiteNumber(outdoorAqi) && outdoorAqi >= 0 ? aqiToPm25(outdoorAqi).pm25 : NaN;
+    } else {
+      pm25 = NaN;
+    }
+    const indoorSource = normalizeSource(source.indoorSource);
+    const continuousLegacyRate = asNumber(source.sourceRateUgPerHour);
+    if (finiteNumber(continuousLegacyRate) && continuousLegacyRate > 0) {
+      indoorSource.type = indoorSource.type === "none" ? "custom" : indoorSource.type;
+      indoorSource.rateUgPerHour = continuousLegacyRate;
+      indoorSource.continuous = true;
+    }
+    return {
+      units,
+      room,
+      outdoorMode,
+      outdoorAqi,
+      outdoorPm25,
+      outdoorPm25Resolved: pm25,
+      envelope: source.envelope || "average",
+      customAch: source.customAch === undefined || source.customAch === null || source.customAch === "" ? NaN : asNumber(source.customAch),
+      penetrationFactor: source.penetrationFactor === undefined ? 0.8 : asNumber(source.penetrationFactor),
+      depositionRatePerHour: source.depositionRatePerHour === undefined ? 0.25 : asNumber(source.depositionRatePerHour),
+      initialIndoorPm25: source.initialIndoorPm25 === undefined || source.initialIndoorPm25 === null || source.initialIndoorPm25 === "" ? null : asNumber(source.initialIndoorPm25),
+      cleaners: normalizeCleanerFleet(source.cleaners),
+      indoorSource,
+      durationMinutes: source.durationMinutes === undefined ? 180 : asNumber(source.durationMinutes),
+      hoursPerDay: source.hoursPerDay === undefined ? 12 : asNumber(source.hoursPerDay),
+      electricityRatePerKwh: source.electricityRatePerKwh === undefined ? 0.16 : asNumber(source.electricityRatePerKwh)
+    };
+  }
+
+  function validateInput(input) {
+    const errors = [];
+    let n;
+    try {
+      n = normalizeInput(input);
+    } catch (error) {
+      return [error.message];
+    }
+    if (n.units !== "imperial" && n.units !== "metric") {
+      errors.push("Units must be imperial or metric.");
+    }
+    for (const key of ["length", "width", "height"]) {
+      if (!finiteNumber(n.room[key]) || n.room[key] <= 0 || n.room[key] > 1000) {
+        errors.push(`Room ${key} must be a number above zero and at most 1000.`);
+      }
+    }
+    if (n.outdoorMode !== "aqi" && n.outdoorMode !== "pm25") {
+      errors.push("Outdoor input mode must be AQI or PM2.5.");
+    }
+    if (n.outdoorMode === "aqi") {
+      if (!finiteNumber(n.outdoorAqi) || n.outdoorAqi < 0 || n.outdoorAqi > 999) {
+        errors.push("Outdoor AQI must be a number from 0 through 999.");
+      }
+    } else if (!finiteNumber(n.outdoorPm25) || n.outdoorPm25 < 0 || n.outdoorPm25 > 2000) {
+      errors.push("Outdoor PM2.5 must be a number from 0 through 2000 micrograms per cubic meter.");
+    }
+    if (!ENVELOPE_PRESETS[n.envelope] && n.envelope !== "custom") {
+      errors.push("Envelope must be tight, average, leaky, or custom.");
+    }
+    if (n.envelope === "custom" && (!finiteNumber(n.customAch) || n.customAch <= 0 || n.customAch > 5)) {
+      errors.push("Custom infiltration must be above 0 and at most 5 air changes per hour.");
+    }
+    if (!finiteNumber(n.penetrationFactor) || n.penetrationFactor < 0.7 || n.penetrationFactor > 0.9) {
+      errors.push("Envelope penetration factor must be from 0.70 through 0.90.");
+    }
+    if (!finiteNumber(n.depositionRatePerHour) || n.depositionRatePerHour < 0 || n.depositionRatePerHour > 2) {
+      errors.push("Deposition rate must be from 0 through 2 per hour.");
+    }
+    if (n.initialIndoorPm25 !== null && (!finiteNumber(n.initialIndoorPm25) || n.initialIndoorPm25 < 0 || n.initialIndoorPm25 > 2000)) {
+      errors.push("Initial indoor PM2.5 must be blank or a number from 0 through 2000.");
+    }
+    if (!finiteNumber(n.durationMinutes) || n.durationMinutes < 30 || n.durationMinutes > 360) {
+      errors.push("Simulation duration must be from 30 through 360 minutes.");
+    }
+    if (!finiteNumber(n.hoursPerDay) || n.hoursPerDay <= 0 || n.hoursPerDay > 24) {
+      errors.push("Purifier runtime must be above 0 and at most 24 hours per day.");
+    }
+    if (!finiteNumber(n.electricityRatePerKwh) || n.electricityRatePerKwh < 0 || n.electricityRatePerKwh > 2) {
+      errors.push("Electricity rate must be a nonnegative number at most 2 dollars per kWh.");
+    }
+    try {
+      for (const cleaner of n.cleaners) {
+        normalizeCleaner(cleaner);
+      }
+    } catch (error) {
+      errors.push(error.message);
+    }
+    const s = n.indoorSource;
+    if (!SOURCE_PRESETS[s.type]) {
+      errors.push("Indoor source type is unknown.");
+    }
+    if (!finiteNumber(s.rateUgPerHour) || s.rateUgPerHour < 0 || s.rateUgPerHour > 1000000) {
+      errors.push("Indoor source rate must be from 0 through 1000000 micrograms per hour.");
+    }
+    if (s.type === "custom" && s.rateUgPerHour <= 0) {
+      errors.push("A custom indoor source needs a positive emission rate.");
+    }
+    if (!s.continuous) {
+      if (!finiteNumber(s.startMinute) || s.startMinute < 0 || s.startMinute > n.durationMinutes) {
+        errors.push("Indoor source start minute must be within the simulation window.");
+      }
+      if (!finiteNumber(s.durationMinutes) || s.durationMinutes < 0 || s.durationMinutes > 360) {
+        errors.push("Indoor source duration must be from 0 through 360 minutes.");
+      }
+    }
+    return errors;
+  }
+
+  function roomVolumes(n) {
+    let volumeFt3;
+    let volumeM3;
+    if (n.units === "metric") {
+      volumeM3 = n.room.length * n.room.width * n.room.height;
+      volumeFt3 = volumeM3 * FT3_PER_M3;
+    } else {
+      volumeFt3 = n.room.length * n.room.width * n.room.height;
+      volumeM3 = volumeFt3 * M3_PER_FT3;
+    }
+    return {
+      volumeFt3,
+      volumeM3,
+      floorAreaFt2: n.units === "metric" ? (n.room.length * n.room.width) * 10.763910416709722 : n.room.length * n.room.width,
+      floorAreaM2: n.units === "metric" ? n.room.length * n.room.width : (n.room.length * n.room.width) * 0.09290304
+    };
+  }
+
+  function infiltrationAch(n) {
+    if (n.envelope === "custom") {
+      return n.customAch;
+    }
+    const preset = ENVELOPE_PRESETS[n.envelope] || ENVELOPE_PRESETS.average;
+    return preset.ach;
+  }
+
+  function fleetSummary(cleaners, volumeFt3) {
+    const items = cleaners.map((item) => normalizeCleaner(item));
+    const totalCadrCfm = items.reduce((sum, item) => sum + (item.cfm * item.count), 0);
+    const totalWatts = items.reduce((sum, item) => sum + (item.watts * item.count), 0);
+    const totalUpfrontCost = items.reduce((sum, item) => sum + (item.upfrontCost * item.count), 0);
+    const each = (totalCadrCfm * 60) / volumeFt3;
+    return {
+      items,
+      totalCadrCfm,
+      totalCadrM3h: cfmToM3h(totalCadrCfm),
+      totalWatts,
+      totalUpfrontCost,
+      equivalentAirChangesPerHour: each,
+      meetsCleanRoomTarget: each >= CLEAN_ROOM_TARGET_EACH,
+      cleanRoomTargetEach: CLEAN_ROOM_TARGET_EACH
+    };
+  }
+
+  function sourceWindow(source, durationMinutes) {
+    if (!source || !finiteNumber(source.rateUgPerHour) || source.rateUgPerHour <= 0) {
+      return null;
+    }
+    if (source.continuous) {
+      return { start: 0, end: durationMinutes, rate: source.rateUgPerHour, continuous: true };
+    }
+    if (!finiteNumber(source.durationMinutes) || source.durationMinutes <= 0) {
+      return null;
+    }
+    const start = clamp(source.startMinute, 0, durationMinutes);
+    const end = clamp(source.startMinute + source.durationMinutes, 0, durationMinutes);
+    if (end <= start) {
+      return null;
+    }
+    return { start, end, rate: source.rateUgPerHour, continuous: false };
+  }
+
+  function makeSegments(source, durationMinutes) {
+    const win = sourceWindow(source, durationMinutes);
+    const points = [0, durationMinutes];
+    if (win && !win.continuous) {
+      points.push(win.start, win.end);
+    }
+    const unique = Array.from(new Set(points.map((p) => roundTo(p, 10)))).sort((a, b) => a - b);
+    const segments = [];
+    for (let i = 0; i < unique.length - 1; i += 1) {
+      const start = unique[i];
+      const end = unique[i + 1];
+      if (end <= start) {
+        continue;
+      }
+      const mid = (start + end) / 2;
+      const active = win ? (win.continuous || (mid >= win.start && mid < win.end)) : false;
+      segments.push({ start, end, rate: active ? win.rate : 0, sourceActive: active });
+    }
+    if (segments.length === 0) {
+      segments.push({ start: 0, end: durationMinutes, rate: 0, sourceActive: false });
+    }
+    return segments;
+  }
+
+  function makeSolver(n, totalCadrCfm) {
+    const volumes = roomVolumes(n);
+    const ach = infiltrationAch(n);
+    const each = (totalCadrCfm * 60) / volumes.volumeFt3;
+    const lossRate = ach + n.depositionRatePerHour + each;
+    const outdoor = n.outdoorPm25Resolved;
+    const segments = makeSegments(n.indoorSource, n.durationMinutes);
+    const initial = n.initialIndoorPm25 === null ? outdoor * n.penetrationFactor : n.initialIndoorPm25;
+    function steadyStateForRate(rateUgPerHour) {
+      return ((ach * n.penetrationFactor * outdoor) + (rateUgPerHour / volumes.volumeM3)) / lossRate;
+    }
+    function stepConcentration(c0, rate, minutes) {
+      if (minutes <= 0) {
+        return c0;
+      }
+      const ss = steadyStateForRate(rate);
+      const hours = minutes / 60;
+      return ss + ((c0 - ss) * Math.exp(-lossRate * hours));
+    }
+    function concentrationAt(minute) {
+      const target = clamp(minute, 0, n.durationMinutes);
+      if (target <= 0) {
+        return initial;
+      }
+      let c = initial;
+      let elapsed = 0;
+      for (const segment of segments) {
+        if (segment.end <= elapsed) {
+          continue;
+        }
+        if (segment.start >= target) {
+          break;
+        }
+        const end = Math.min(segment.end, target);
+        const dt = end - elapsed;
+        c = stepConcentration(c, segment.rate, dt);
+        elapsed = end;
+        if (elapsed >= target) {
+          break;
+        }
+      }
+      return c;
+    }
+    function sourceActiveAt(minute) {
+      const win = sourceWindow(n.indoorSource, n.durationMinutes);
+      if (!win) {
+        return false;
+      }
+      return win.continuous ? minute >= 0 && minute <= n.durationMinutes : minute >= win.start && minute < win.end;
+    }
+    return {
+      infiltrationAch: ach,
+      equivalentAirChangesPerHour: each,
+      lossRatePerHour: lossRate,
+      volumeFt3: volumes.volumeFt3,
+      volumeM3: volumes.volumeM3,
+      initialConcentration: initial,
+      outdoorConcentration: outdoor,
+      segments,
+      steadyStateForRate,
+      concentrationAt,
+      sourceActiveAt,
+      longTermSourceRate: n.indoorSource.continuous ? n.indoorSource.rateUgPerHour : 0
+    };
+  }
+
+  function crossingTimeMinutes(solver, target) {
+    if (solver.initialConcentration <= target) {
+      return 0;
+    }
+    let c = solver.initialConcentration;
+    for (const segment of solver.segments) {
+      if (c <= target) {
+        return segment.start;
+      }
+      const ss = solver.steadyStateForRate(segment.rate);
+      if (ss < target) {
+        const ratio = (target - ss) / (c - ss);
+        if (ratio > 0 && ratio < 1) {
+          const hours = Math.log(1 / ratio) / solver.lossRatePerHour;
+          const minute = segment.start + (hours * 60);
+          if (minute <= segment.end + 1e-9) {
+            return roundTo(minute, 6);
+          }
+        }
+      }
+      const dt = segment.end - segment.start;
+      c = ss + ((c - ss) * Math.exp(-solver.lossRatePerHour * (dt / 60)));
+    }
+    if (c <= target) {
+      return solver.segments[solver.segments.length - 1].end;
+    }
+    return null;
+  }
+
+  function seriesPoint(solverFiltered, solverUnfiltered, minute) {
+    const filteredPm25 = solverFiltered.concentrationAt(minute);
+    const unfilteredPm25 = solverUnfiltered.concentrationAt(minute);
+    return {
+      minute,
+      filteredPm25,
+      filteredAqi: pm25ToAqi(filteredPm25).aqi,
+      filteredCategory: pm25ToAqi(filteredPm25).category,
+      unfilteredPm25,
+      unfilteredAqi: pm25ToAqi(unfilteredPm25).aqi,
+      unfilteredCategory: pm25ToAqi(unfilteredPm25).category,
+      sourceActive: solverFiltered.sourceActiveAt(minute)
+    };
+  }
+
+  function simulateRoom(input) {
+    const errors = validateInput(input);
+    if (errors.length > 0) {
+      throw new Error(`Invalid AirSafe input: ${errors.join(" ")}`);
+    }
+    const n = normalizeInput(input);
+    const volumes = roomVolumes(n);
+    const fleet = fleetSummary(n.cleaners, volumes.volumeFt3);
+    const filtered = makeSolver(n, fleet.totalCadrCfm);
+    const unfiltered = makeSolver(n, 0);
+    const duration = Math.round(n.durationMinutes);
+    const series = [];
+    for (let minute = 0; minute <= duration; minute += 1) {
+      series.push(seriesPoint(filtered, unfiltered, minute));
+    }
+    const end = series[series.length - 1];
+    const longTermRate = filtered.longTermSourceRate;
+    const steady = filtered.steadyStateForRate(longTermRate);
+    const steadyDuringSource = filtered.steadyStateForRate(n.indoorSource.rateUgPerHour > 0 ? n.indoorSource.rateUgPerHour : 0);
+    const unfilteredSteady = unfiltered.steadyStateForRate(longTermRate);
+    const unfilteredSteadyDuringSource = unfiltered.steadyStateForRate(n.indoorSource.rateUgPerHour > 0 ? n.indoorSource.rateUgPerHour : 0);
+    const outdoorInfo = pm25ToAqi(n.outdoorPm25Resolved);
+    const steadyInfo = pm25ToAqi(steady);
+    const endInfo = pm25ToAqi(end.filteredPm25);
+    const unfilteredEndInfo = pm25ToAqi(end.unfilteredPm25);
+    return {
+      input: n,
+      outdoor: {
+        pm25: n.outdoorPm25Resolved,
+        aqi: outdoorInfo.aqi,
+        aqiExact: outdoorInfo.aqiExact,
+        category: outdoorInfo.category,
+        colorToken: outdoorInfo.colorToken,
+        healthGuidance: outdoorInfo.healthGuidance,
+        sensitiveGuidance: outdoorInfo.sensitiveGuidance
+      },
+      room: {
+        units: n.units,
+        length: n.room.length,
+        width: n.room.width,
+        height: n.room.height,
+        volumeFt3: volumes.volumeFt3,
+        volumeM3: volumes.volumeM3,
+        floorAreaFt2: volumes.floorAreaFt2,
+        floorAreaM2: volumes.floorAreaM2
+      },
+      infiltration: {
+        envelope: n.envelope,
+        ach: filtered.infiltrationAch,
+        penetrationFactor: n.penetrationFactor,
+        depositionRatePerHour: n.depositionRatePerHour
+      },
+      fleet,
+      lossRatePerHour: filtered.lossRatePerHour,
+      unfilteredLossRatePerHour: unfiltered.lossRatePerHour,
+      initialIndoorPm25: filtered.initialConcentration,
+      steadyState: {
+        pm25: steady,
+        aqi: steadyInfo.aqi,
+        category: steadyInfo.category,
+        sourceRateUgPerHour: longTermRate
+      },
+      steadyStateDuringSource: {
+        pm25: steadyDuringSource,
+        aqi: pm25ToAqi(steadyDuringSource).aqi,
+        category: pm25ToAqi(steadyDuringSource).category,
+        sourceRateUgPerHour: n.indoorSource.rateUgPerHour > 0 ? n.indoorSource.rateUgPerHour : 0
+      },
+      unfilteredSteadyState: {
+        pm25: unfilteredSteady,
+        aqi: pm25ToAqi(unfilteredSteady).aqi,
+        category: pm25ToAqi(unfilteredSteady).category
+      },
+      unfilteredSteadyStateDuringSource: {
+        pm25: unfilteredSteadyDuringSource,
+        aqi: pm25ToAqi(unfilteredSteadyDuringSource).aqi,
+        category: pm25ToAqi(unfilteredSteadyDuringSource).category
+      },
+      end: {
+        minute: duration,
+        filteredPm25: end.filteredPm25,
+        filteredAqi: endInfo.aqi,
+        filteredCategory: endInfo.category,
+        unfilteredPm25: end.unfilteredPm25,
+        unfilteredAqi: unfilteredEndInfo.aqi,
+        unfilteredCategory: unfilteredEndInfo.category
+      },
+      times: {
+        goodMinutes: crossingTimeMinutes(filtered, GOOD_THRESHOLD_PM25),
+        moderateMinutes: crossingTimeMinutes(filtered, MODERATE_THRESHOLD_PM25),
+        unfilteredGoodMinutes: crossingTimeMinutes(unfiltered, GOOD_THRESHOLD_PM25),
+        unfilteredModerateMinutes: crossingTimeMinutes(unfiltered, MODERATE_THRESHOLD_PM25)
+      },
+      percentReductionAtEnd: end.unfilteredPm25 > 0 ? ((end.unfilteredPm25 - end.filteredPm25) / end.unfilteredPm25) * 100 : 0,
+      percentReductionSteadyState: unfilteredSteady > 0 ? ((unfilteredSteady - steady) / unfilteredSteady) * 100 : 0,
+      series,
+      assumptions: {
+        massBalance: "Well-mixed single indoor volume with constant infiltration, deposition, filtration, and piecewise-constant indoor emission.",
+        cleanRoomTarget: "ASHRAE and EPA-inspired planning target of at least 5 equivalent clean-air changes per hour.",
+        penetrationFactor: n.penetrationFactor,
+        depositionRatePerHour: n.depositionRatePerHour
+      }
+    };
+  }
+
+  function replacementCount(months, intervalMonths) {
+    if (!finiteNumber(months) || !finiteNumber(intervalMonths) || months < 0 || intervalMonths <= 0) {
+      return 0;
+    }
+    if (months <= 0) {
+      return 0;
+    }
+    return Math.floor((months - 1e-9) / intervalMonths);
+  }
+
+  function analyzeEconomics(options) {
+    const source = options && typeof options === "object" ? options : {};
+    const years = finiteNumber(asNumber(source.years)) ? asNumber(source.years) : 5;
+    const hoursPerDay = finiteNumber(asNumber(source.hoursPerDay)) ? asNumber(source.hoursPerDay) : 12;
+    const electricityRatePerKwh = finiteNumber(asNumber(source.electricityRatePerKwh)) ? asNumber(source.electricityRatePerKwh) : 0.16;
+    if (years <= 0 || years > 20) {
+      throw new Error("Economics years must be above 0 and at most 20.");
+    }
+    if (hoursPerDay <= 0 || hoursPerDay > 24) {
+      throw new Error("Economics runtime must be above 0 and at most 24 hours per day.");
+    }
+    if (electricityRatePerKwh < 0 || electricityRatePerKwh > 2) {
+      throw new Error("Electricity rate must be nonnegative and at most 2 dollars per kWh.");
+    }
+    const fleet = normalizeCleanerFleet(Array.isArray(source.cleaners) ? source.cleaners : [
+      { type: "commercial_medium", count: 1 },
+      { type: "corsi_rosenthal", count: 1, speed: "medium" }
+    ]);
+    const months = years * 12;
+    const entries = fleet.map((item) => {
+      const totalCfm = item.cfm * item.count;
+      const upfront = item.upfrontCost * item.count;
+      const replacementsPerUnit = replacementCount(months, item.filterIntervalMonths);
+      const filterCost = replacementsPerUnit * item.replacementFilterCost * item.count;
+      const kwh = (item.watts * item.count * hoursPerDay * 365 * years) / 1000;
+      const electricity = kwh * electricityRatePerKwh;
+      const total = upfront + filterCost + electricity;
+      return {
+        type: item.type,
+        label: item.label,
+        kind: item.kind,
+        count: item.count,
+        speed: item.speed,
+        cfmPerUnit: item.cfm,
+        totalCadrCfm: totalCfm,
+        wattsPerUnit: item.watts,
+        totalWatts: item.watts * item.count,
+        upfrontCost: upfront,
+        replacementFilterCount: replacementsPerUnit * item.count,
+        replacementFilterCost: filterCost,
+        electricityKwh: kwh,
+        electricityCost: electricity,
+        totalCost: total,
+        costPer100Cfm: totalCfm > 0 ? (total * 100) / totalCfm : Infinity,
+        annualizedCost: total / years,
+        filterIntervalMonths: item.filterIntervalMonths
+      };
+    });
+    return {
+      years,
+      months,
+      hoursPerDay,
+      electricityRatePerKwh,
+      entries,
+      totalCost: entries.reduce((sum, entry) => sum + entry.totalCost, 0),
+      totalCadrCfm: entries.reduce((sum, entry) => sum + entry.totalCadrCfm, 0),
+      totalWatts: entries.reduce((sum, entry) => sum + entry.totalWatts, 0)
+    };
+  }
+
+  function economicsPair(commercialType, hoursPerDay, electricityRatePerKwh) {
+    const analysis = analyzeEconomics({
+      years: 5,
+      hoursPerDay,
+      electricityRatePerKwh,
+      cleaners: [
+        { type: commercialType, count: 1 },
+        { type: "corsi_rosenthal", count: 1, speed: "medium" }
+      ]
+    });
+    const commercial = analysis.entries.find((entry) => entry.type === commercialType);
+    const diy = analysis.entries.find((entry) => entry.type === "corsi_rosenthal");
+    const matchedCommercialCount = Math.max(1, Math.ceil(diy.totalCadrCfm / commercial.cfmPerUnit));
+    const matchedAnalysis = analyzeEconomics({
+      years: 5,
+      hoursPerDay,
+      electricityRatePerKwh,
+      cleaners: [{ type: commercialType, count: matchedCommercialCount }]
+    });
+    const matchedCommercial = matchedAnalysis.entries[0];
+    return {
+      commercial,
+      diy,
+      matchedCommercialCount,
+      matchedCommercial,
+      matchedCommercialCfm: matchedCommercial.totalCadrCfm,
+      totalCostSavings: matchedCommercial.totalCost - diy.totalCost,
+      costPer100CfmSavings: commercial.costPer100Cfm - diy.costPer100Cfm,
+      percentSavingsPer100Cfm: commercial.costPer100Cfm > 0 ? ((commercial.costPer100Cfm - diy.costPer100Cfm) / commercial.costPer100Cfm) * 100 : 0
+    };
+  }
+
+  function compareCorsiRosenthalVsCommercial(options) {
+    const source = options && typeof options === "object" ? options : {};
+    const hoursPerDay = finiteNumber(asNumber(source.hoursPerDay)) ? asNumber(source.hoursPerDay) : 12;
+    const electricityRatePerKwh = finiteNumber(asNumber(source.electricityRatePerKwh)) ? asNumber(source.electricityRatePerKwh) : 0.16;
+    return {
+      family: economicsPair("commercial_medium", hoursPerDay, electricityRatePerKwh),
+      school: economicsPair("commercial_classroom", hoursPerDay, electricityRatePerKwh)
+    };
+  }
+
+  function corsiRosenthalChecklist() {
+    return [
+      {
+        step: 1,
+        title: "Buy the core parts",
+        detail: "Choose four 20 by 20 inch MERV-13 filters, one modern 20 inch box fan, wide duct tape, and cardboard for a fan shroud. A common parts cost is about $65."
+      },
+      {
+        step: 2,
+        title: "Check the fan safety listing",
+        detail: "Use a modern UL-listed box fan with a fused plug or fused motor protection. Do not use an old fan with a damaged cord, loose grille, or no safety listing."
+      },
+      {
+        step: 3,
+        title: "Orient every filter arrow inward",
+        detail: "The airflow arrows on all four filters point into the box so dusty air passes through the filter media before reaching the fan."
+      },
+      {
+        step: 4,
+        title: "Tape the filter cube seams",
+        detail: "Stand the four filters as a square tube, tape every vertical seam, and close gaps so air cannot bypass the filters."
+      },
+      {
+        step: 5,
+        title: "Mount the fan on top",
+        detail: "Tape the fan to the open top with the fan blowing upward and out of the box. Seal the fan edges without blocking the grille."
+      },
+      {
+        step: 6,
+        title: "Add the cardboard shroud",
+        detail: "Cut a round opening in cardboard and tape it over the fan face. The shroud reduces corner backflow and gives the box a useful airflow boost."
+      },
+      {
+        step: 7,
+        title: "Run it safely",
+        detail: "Place the box on a dry stable surface, keep curtains and papers away, do not cover the fan, and turn it off when leaving the room or sleeping if the fan maker says not to run it unattended."
+      },
+      {
+        step: 8,
+        title: "Replace loaded filters",
+        detail: "Check filters after heavy smoke events and replace them when visibly loaded or after the planned interval. Wash hands after handling smoky filters."
+      }
+    ];
+  }
+
+  function maskById(maskType) {
+    return MASK_TYPES.find((mask) => mask.id === maskType) || MASK_TYPES[0];
+  }
+
+  function estimateMaskProtection(pm25, maskType) {
+    if (!finiteNumber(pm25) || pm25 < 0) {
+      throw new Error("PM2.5 for mask estimation must be a finite nonnegative number.");
+    }
+    const mask = maskById(maskType);
+    const effectivePm25 = pm25 * (1 - mask.reduction);
+    const info = pm25ToAqi(effectivePm25);
+    return {
+      mask: mask.id,
+      label: mask.label,
+      reduction: mask.reduction,
+      reductionPercent: mask.reduction * 100,
+      ambientPm25: pm25,
+      effectivePm25,
+      effectiveAqi: info.aqi,
+      category: info.category,
+      colorToken: info.colorToken,
+      note: mask.note,
+      healthGuidance: info.healthGuidance,
+      sensitiveGuidance: info.sensitiveGuidance
+    };
+  }
+
+  function estimateMaskSet(outdoorPm25, indoorPm25) {
+    return MASK_TYPES.map((mask) => {
+      const outdoor = estimateMaskProtection(outdoorPm25, mask.id);
+      const indoor = estimateMaskProtection(indoorPm25, mask.id);
+      return {
+        mask: mask.id,
+        label: mask.label,
+        reduction: mask.reduction,
+        reductionPercent: mask.reduction * 100,
+        note: mask.note,
+        outdoor,
+        indoor
+      };
+    });
+  }
+
+  function getStarterScenarios() {
+    return clone(STARTER_SCENARIOS);
+  }
+
+  function getScenario(id) {
+    const scenario = STARTER_SCENARIOS.find((item) => item.id === id);
+    return scenario ? clone(scenario) : null;
+  }
+
+  function runScenario(id) {
+    const scenario = STARTER_SCENARIOS.find((item) => item.id === id);
+    if (!scenario) {
+      throw new Error(`Unknown AirSafe scenario: ${id}`);
+    }
+    return {
+      scenario: clone(scenario),
+      result: simulateRoom(scenario.input)
+    };
+  }
+
+  function csvEscape(value) {
+    if (value === null || value === undefined) {
+      return "";
+    }
+    let text = String(value);
+    if (/^[=+\-@]/.test(text)) {
+      text = `'${text}`;
+    }
+    if (/[",\n\r]/.test(text)) {
+      text = `"${text.replace(/"/g, '""')}"`;
+    }
+    return text;
+  }
+
+  function csvRows(rows) {
+    return rows.map((row) => row.map(csvEscape).join(",")).join("\n") + "\n";
+  }
+
+  function exportTimeSeriesCsv(result) {
+    if (!result || !Array.isArray(result.series)) {
+      throw new Error("A simulation result with a time series is required for CSV export.");
+    }
+    const rows = [[
+      "minute",
+      "filtered_pm25_ug_m3",
+      "filtered_aqi",
+      "filtered_category",
+      "unfiltered_pm25_ug_m3",
+      "unfiltered_aqi",
+      "unfiltered_category",
+      "indoor_source_active"
+    ]];
+    for (const point of result.series) {
+      rows.push([
+        point.minute,
+        roundTo(point.filteredPm25, 4),
+        point.filteredAqi,
+        point.filteredCategory,
+        roundTo(point.unfilteredPm25, 4),
+        point.unfilteredAqi,
+        point.unfilteredCategory,
+        point.sourceActive ? "yes" : "no"
+      ]);
+    }
+    return csvRows(rows);
+  }
+
+  function exportEconomicsCsv(analysis) {
+    if (!analysis || !Array.isArray(analysis.entries)) {
+      throw new Error("An economics analysis is required for CSV export.");
+    }
+    const rows = [[
+      "purifier",
+      "count",
+      "speed",
+      "total_cadr_cfm",
+      "upfront_cost_usd",
+      "replacement_filter_count_5y",
+      "replacement_filter_cost_usd",
+      "electricity_kwh",
+      "electricity_cost_usd",
+      "total_cost_usd",
+      "cost_per_100_cfm_usd"
+    ]];
+    for (const entry of analysis.entries) {
+      rows.push([
+        entry.label,
+        entry.count,
+        entry.speed,
+        roundTo(entry.totalCadrCfm, 3),
+        roundTo(entry.upfrontCost, 2),
+        entry.replacementFilterCount,
+        roundTo(entry.replacementFilterCost, 2),
+        roundTo(entry.electricityKwh, 2),
+        roundTo(entry.electricityCost, 2),
+        roundTo(entry.totalCost, 2),
+        roundTo(entry.costPer100Cfm, 2)
+      ]);
+    }
+    return csvRows(rows);
+  }
+
+  function formatMinutes(minutes) {
+    if (minutes === null) {
+      return "not within the simulated window";
+    }
+    if (minutes === 0) {
+      return "already there at minute 0";
+    }
+    return `${roundTo(minutes, 1)} minutes`;
+  }
+
+  function exportMarkdownBrief(result) {
+    if (!result || !result.room || !result.fleet) {
+      throw new Error("A simulation result is required for a Markdown brief.");
+    }
+    const lines = [
+      "# AirSafe clean-room action brief",
+      "",
+      "## Room and outdoor air",
+      "",
+      `- Outdoor PM2.5: ${roundTo(result.outdoor.pm25, 1)} µg/m³, AQI ${result.outdoor.aqi} (${result.outdoor.category}).`,
+      `- Room volume: ${roundTo(result.room.volumeFt3, 1)} ft³ (${roundTo(result.room.volumeM3, 2)} m³).`,
+      `- Infiltration: ${roundTo(result.infiltration.ach, 2)} air changes per hour with penetration factor ${roundTo(result.infiltration.penetrationFactor, 2)}.`,
+      "",
+      "## Filtration result",
+      "",
+      `- Total clean-air delivery rate: ${roundTo(result.fleet.totalCadrCfm, 0)} CFM (${roundTo(result.fleet.totalCadrM3h, 1)} m³/h).`,
+      `- Equivalent clean-air changes: ${roundTo(result.fleet.equivalentAirChangesPerHour, 2)} per hour.`,
+      `- Clean-room target of 5 or more: ${result.fleet.meetsCleanRoomTarget ? "met" : "not met"}.`,
+      `- Indoor steady state: ${roundTo(result.steadyState.pm25, 1)} µg/m³, AQI ${result.steadyState.aqi}.`,
+      `- Time to Good at or below 9.0 µg/m³: ${formatMinutes(result.times.goodMinutes)}.`,
+      `- Time to Moderate at or below 35.4 µg/m³: ${formatMinutes(result.times.moderateMinutes)}.`,
+      `- Reduction versus no filtration at ${result.end.minute} minutes: ${roundTo(result.percentReductionAtEnd, 1)}%.`,
+      "",
+      "## Immediate actions",
+      ""
+    ];
+    if (result.fleet.meetsCleanRoomTarget) {
+      lines.push("- Keep the purifiers running in the occupied clean room and keep doors and windows closed.");
+    } else {
+      lines.push("- Add clean-air delivery or shrink the clean-room volume until the room reaches at least 5 equivalent clean-air changes per hour.");
+    }
+    if (result.steadyState.pm25 > GOOD_THRESHOLD_PM25) {
+      lines.push("- Because the modeled steady state remains above the Good threshold, reduce infiltration, add filtration, or choose a smaller room.");
+    } else {
+      lines.push("- The modeled steady state reaches the Good threshold when the cleaner fleet runs continuously.");
+    }
+    lines.push("- Sensitive people should follow local public-health guidance and use a well-fitted respirator for necessary outdoor trips.");
+    lines.push("- This planning model is educational and does not replace medical advice or a professional building assessment.");
+    lines.push("");
+    return lines.join("\n");
+  }
+
+  const SNAPSHOT_TOP_KEYS = ["kind", "schemaVersion", "input", "selectedScenario", "theme"];
+  const INPUT_KEYS = [
+    "units",
+    "room",
+    "outdoorMode",
+    "outdoorAqi",
+    "outdoorPm25",
+    "envelope",
+    "customAch",
+    "penetrationFactor",
+    "depositionRatePerHour",
+    "initialIndoorPm25",
+    "cleaners",
+    "indoorSource",
+    "sourceRateUgPerHour",
+    "durationMinutes",
+    "hoursPerDay",
+    "electricityRatePerKwh"
+  ];
+  const ROOM_KEYS = ["length", "width", "height"];
+  const CLEANER_KEYS = ["type", "id", "count", "speed", "cfm", "m3h", "watts", "upfrontCost", "replacementFilterCost", "filterIntervalMonths"];
+  const SOURCE_KEYS = ["type", "rateUgPerHour", "startMinute", "durationMinutes", "continuous"];
+
+  function isPlainObject(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+
+  function serializableCleaner(cleaner) {
+    const item = {
+      type: cleaner.type,
+      count: cleaner.count
+    };
+    if (cleaner.type === "corsi_rosenthal") {
+      item.speed = cleaner.speed;
+    }
+    if (cleaner.type === "custom") {
+      item.cfm = cleaner.cfm;
+      item.watts = cleaner.watts;
+      item.upfrontCost = cleaner.upfrontCost;
+      item.replacementFilterCost = cleaner.replacementFilterCost;
+      item.filterIntervalMonths = cleaner.filterIntervalMonths;
+    }
+    return item;
+  }
+
+  function serializableInput(n) {
+    const input = {
+      units: n.units,
+      room: {
+        length: n.room.length,
+        width: n.room.width,
+        height: n.room.height
+      },
+      outdoorMode: n.outdoorMode,
+      outdoorAqi: n.outdoorAqi,
+      outdoorPm25: n.outdoorPm25,
+      envelope: n.envelope,
+      penetrationFactor: n.penetrationFactor,
+      depositionRatePerHour: n.depositionRatePerHour,
+      initialIndoorPm25: n.initialIndoorPm25,
+      cleaners: n.cleaners.map(serializableCleaner),
+      indoorSource: {
+        type: n.indoorSource.type,
+        rateUgPerHour: n.indoorSource.rateUgPerHour,
+        startMinute: n.indoorSource.startMinute,
+        durationMinutes: n.indoorSource.durationMinutes,
+        continuous: n.indoorSource.continuous
+      },
+      durationMinutes: n.durationMinutes,
+      hoursPerDay: n.hoursPerDay,
+      electricityRatePerKwh: n.electricityRatePerKwh
+    };
+    if (n.envelope === "custom") {
+      input.customAch = n.customAch;
+    }
+    return input;
+  }
+
+  function exportSnapshot(input, options) {
+    const normalized = normalizeInput(input);
+    const errors = validateInput(normalized);
+    if (errors.length > 0) {
+      throw new Error(`Cannot export invalid AirSafe input: ${errors.join(" ")}`);
+    }
+    const source = options && typeof options === "object" ? options : {};
+    const snapshot = {
+      kind: SNAPSHOT_KIND,
+      schemaVersion: SCHEMA_VERSION,
+      input: serializableInput(normalized),
+      selectedScenario: typeof source.selectedScenario === "string" ? source.selectedScenario : null,
+      theme: source.theme === "dark" || source.theme === "light" ? source.theme : null
+    };
+    return JSON.stringify(snapshot, null, 2);
+  }
+
+  function validateSnapshot(value) {
+    const errors = [];
+    if (!isPlainObject(value)) {
+      return ["Snapshot must be a JSON object."];
+    }
+    for (const key of Object.keys(value)) {
+      if (!SNAPSHOT_TOP_KEYS.includes(key)) {
+        errors.push(`Snapshot has unsupported field ${key}.`);
+      }
+    }
+    if (value.kind !== SNAPSHOT_KIND) {
+      errors.push("Snapshot kind must be airsafe-snapshot.");
+    }
+    if (value.schemaVersion !== SCHEMA_VERSION) {
+      errors.push("Snapshot schemaVersion must be 1.");
+    }
+    if (!isPlainObject(value.input)) {
+      errors.push("Snapshot input must be an object.");
+    } else {
+      for (const key of Object.keys(value.input)) {
+        if (!INPUT_KEYS.includes(key)) {
+          errors.push(`Snapshot input has unsupported field ${key}.`);
+        }
+      }
+      if (!isPlainObject(value.input.room)) {
+        errors.push("Snapshot input room must be an object.");
+      } else {
+        for (const key of Object.keys(value.input.room)) {
+          if (!ROOM_KEYS.includes(key)) {
+            errors.push(`Snapshot input room has unsupported field ${key}.`);
+          }
+        }
+      }
+      if (!Array.isArray(value.input.cleaners)) {
+        errors.push("Snapshot input cleaners must be an array.");
+      } else {
+        value.input.cleaners.forEach((cleaner, index) => {
+          if (!isPlainObject(cleaner)) {
+            errors.push(`Snapshot cleaner ${index + 1} must be an object.`);
+            return;
+          }
+          for (const key of Object.keys(cleaner)) {
+            if (!CLEANER_KEYS.includes(key)) {
+              errors.push(`Snapshot cleaner ${index + 1} has unsupported field ${key}.`);
+            }
+          }
+        });
+      }
+      if (!isPlainObject(value.input.indoorSource)) {
+        errors.push("Snapshot input indoorSource must be an object.");
+      } else {
+        for (const key of Object.keys(value.input.indoorSource)) {
+          if (!SOURCE_KEYS.includes(key)) {
+            errors.push(`Snapshot input indoorSource has unsupported field ${key}.`);
+          }
+        }
+      }
+      try {
+        for (const inputError of validateInput(value.input)) {
+          errors.push(`Input invalid: ${inputError}`);
+        }
+      } catch (error) {
+        errors.push(`Input invalid: ${error.message}`);
+      }
+    }
+    if (value.selectedScenario !== undefined && value.selectedScenario !== null && typeof value.selectedScenario !== "string") {
+      errors.push("selectedScenario must be a string or null.");
+    }
+    if (value.selectedScenario && !STARTER_SCENARIOS.some((scenario) => scenario.id === value.selectedScenario)) {
+      errors.push("selectedScenario is unknown.");
+    }
+    if (value.theme !== undefined && value.theme !== null && value.theme !== "light" && value.theme !== "dark") {
+      errors.push("theme must be light, dark, or null.");
+    }
+    return errors;
+  }
+
+  function restoreSnapshot(json) {
+    let parsed;
+    try {
+      parsed = typeof json === "string" ? JSON.parse(json) : json;
+    } catch (error) {
+      throw new Error("Invalid AirSafe snapshot: not valid JSON.");
+    }
+    const errors = validateSnapshot(parsed);
+    if (errors.length > 0) {
+      throw new Error(`Invalid AirSafe snapshot: ${errors.join(" ")}`);
+    }
+    return {
+      kind: SNAPSHOT_KIND,
+      schemaVersion: SCHEMA_VERSION,
+      input: normalizeInput(parsed.input),
+      selectedScenario: parsed.selectedScenario || null,
+      theme: parsed.theme || null
+    };
+  }
+
+  return {
+    SCHEMA_VERSION,
+    SNAPSHOT_KIND,
+    GOOD_THRESHOLD_PM25,
+    MODERATE_THRESHOLD_PM25,
+    CLEAN_ROOM_TARGET_EACH,
+    M3H_PER_CFM,
+    CFM_PER_M3H,
+    PM25_AQI_BREAKPOINTS,
+    ENVELOPE_PRESETS,
+    CLEANER_PRESETS,
+    SOURCE_PRESETS,
+    MASK_TYPES,
+    STARTER_SCENARIOS,
+    truncatePm25,
+    pm25ToAqi,
+    aqiToPm25,
+    cfmToM3h,
+    m3hToCfm,
+    feetToMeters,
+    metersToFeet,
+    normalizeCleaner,
+    normalizeCleanerFleet,
+    normalizeInput,
+    validateInput,
+    simulateRoom,
+    replacementCount,
+    analyzeEconomics,
+    compareCorsiRosenthalVsCommercial,
+    corsiRosenthalChecklist,
+    estimateMaskProtection,
+    estimateMaskSet,
+    getStarterScenarios,
+    getScenario,
+    runScenario,
+    csvEscape,
+    exportTimeSeriesCsv,
+    exportEconomicsCsv,
+    exportMarkdownBrief,
+    exportSnapshot,
+    validateSnapshot,
+    restoreSnapshot,
+    defaultInput
+  };
+});

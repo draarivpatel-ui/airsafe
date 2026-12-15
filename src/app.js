@@ -1,0 +1,1163 @@
+(function () {
+  "use strict";
+
+  const engine = window.AirSafeEngine;
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const STORAGE_KEY = "airsafe-state-v1";
+
+  const elements = {
+    themeToggle: document.getElementById("themeToggle"),
+    themeLabel: document.getElementById("themeLabel"),
+    printButton: document.getElementById("printButton"),
+    scenarioList: document.getElementById("scenarioList"),
+    plannerForm: document.getElementById("plannerForm"),
+    unitsImperial: document.getElementById("unitsImperial"),
+    unitsMetric: document.getElementById("unitsMetric"),
+    lengthLabel: document.getElementById("lengthLabel"),
+    widthLabel: document.getElementById("widthLabel"),
+    heightLabel: document.getElementById("heightLabel"),
+    roomLength: document.getElementById("roomLength"),
+    roomWidth: document.getElementById("roomWidth"),
+    roomHeight: document.getElementById("roomHeight"),
+    outdoorMode: document.getElementById("outdoorMode"),
+    outdoorAqiField: document.getElementById("outdoorAqiField"),
+    outdoorPm25Field: document.getElementById("outdoorPm25Field"),
+    outdoorAqi: document.getElementById("outdoorAqi"),
+    outdoorPm25: document.getElementById("outdoorPm25"),
+    initialIndoorPm25: document.getElementById("initialIndoorPm25"),
+    envelopeSelect: document.getElementById("envelopeSelect"),
+    customAchField: document.getElementById("customAchField"),
+    customAch: document.getElementById("customAch"),
+    penetrationFactor: document.getElementById("penetrationFactor"),
+    depositionRate: document.getElementById("depositionRate"),
+    sourceType: document.getElementById("sourceType"),
+    customSourceRateField: document.getElementById("customSourceRateField"),
+    customSourceRate: document.getElementById("customSourceRate"),
+    sourceStart: document.getElementById("sourceStart"),
+    sourceDuration: document.getElementById("sourceDuration"),
+    sourceContinuous: document.getElementById("sourceContinuous"),
+    fleetList: document.getElementById("fleetList"),
+    addCleanerButton: document.getElementById("addCleanerButton"),
+    hoursPerDay: document.getElementById("hoursPerDay"),
+    electricityRate: document.getElementById("electricityRate"),
+    downloadTimeCsvButton: document.getElementById("downloadTimeCsvButton"),
+    downloadCostCsvButton: document.getElementById("downloadCostCsvButton"),
+    copyMarkdownButton: document.getElementById("copyMarkdownButton"),
+    downloadJsonButton: document.getElementById("downloadJsonButton"),
+    restoreJsonInput: document.getElementById("restoreJsonInput"),
+    formMessage: document.getElementById("formMessage"),
+    resultNarrative: document.getElementById("resultNarrative"),
+    aqiBadge: document.getElementById("aqiBadge"),
+    steadyAqi: document.getElementById("steadyAqi"),
+    steadyCategory: document.getElementById("steadyCategory"),
+    aqiCaption: document.getElementById("aqiCaption"),
+    outdoorKpi: document.getElementById("outdoorKpi"),
+    outdoorKpiSub: document.getElementById("outdoorKpiSub"),
+    endKpi: document.getElementById("endKpi"),
+    endKpiSub: document.getElementById("endKpiSub"),
+    timeGoodKpi: document.getElementById("timeGoodKpi"),
+    timeModerateKpi: document.getElementById("timeModerateKpi"),
+    eachKpi: document.getElementById("eachKpi"),
+    targetKpi: document.getElementById("targetKpi"),
+    reductionKpi: document.getElementById("reductionKpi"),
+    lossKpi: document.getElementById("lossKpi"),
+    decayChart: document.getElementById("decayChart"),
+    costChart: document.getElementById("costChart"),
+    costAssumptionNote: document.getElementById("costAssumptionNote"),
+    savingsGrid: document.getElementById("savingsGrid"),
+    maskGrid: document.getElementById("maskGrid"),
+    buildChecklist: document.getElementById("buildChecklist"),
+    healthGuidanceText: document.getElementById("healthGuidanceText"),
+    printBrief: document.getElementById("printBrief")
+  };
+
+  let state = {
+    input: engine.defaultInput(),
+    activeScenario: "wildfire-bedroom-hepa",
+    theme: null
+  };
+  let currentResult = null;
+  let currentEconomics = null;
+  let currentComparison = null;
+
+  function clone(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  function clearNode(node) {
+    while (node.firstChild) {
+      node.removeChild(node.firstChild);
+    }
+  }
+
+  function makeElement(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) {
+      node.className = className;
+    }
+    if (text !== undefined && text !== null) {
+      node.textContent = String(text);
+    }
+    return node;
+  }
+
+  function svgElement(tag, attrs, text) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [key, value] of Object.entries(attrs || {})) {
+      if (value !== undefined && value !== null) {
+        node.setAttribute(key, String(value));
+      }
+    }
+    if (text !== undefined && text !== null) {
+      node.textContent = String(text);
+    }
+    return node;
+  }
+
+  function asInputNumber(value) {
+    if (value === null || value === undefined || value === "") {
+      return null;
+    }
+    const number = Number(value);
+    return Number.isFinite(number) ? number : NaN;
+  }
+
+  function roundTo(value, digits) {
+    const factor = Math.pow(10, digits);
+    return Math.round((value + Number.EPSILON) * factor) / factor;
+  }
+
+  function formatNumber(value, digits) {
+    if (!Number.isFinite(value)) {
+      return "-";
+    }
+    return roundTo(value, digits).toLocaleString(undefined, { maximumFractionDigits: digits });
+  }
+
+  function formatPm(value) {
+    return `${formatNumber(value, 1)} µg/m³`;
+  }
+
+  function formatMoney(value) {
+    if (!Number.isFinite(value)) {
+      return "-";
+    }
+    return `$${roundTo(value, 2).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
+  function formatMinutes(minutes) {
+    if (minutes === null || minutes === undefined) {
+      return "not in 180 min";
+    }
+    if (minutes === 0) {
+      return "0 min";
+    }
+    if (minutes < 1) {
+      return "under 1 min";
+    }
+    return `${formatNumber(minutes, 1)} min`;
+  }
+
+  function currentUnitsAreMetric() {
+    return state.input.units === "metric";
+  }
+
+  function setMessage(text, kind) {
+    elements.formMessage.textContent = text || "";
+    elements.formMessage.classList.toggle("error", kind === "error");
+    elements.formMessage.classList.toggle("success", kind === "success");
+  }
+
+  function markManualEdit() {
+    state.activeScenario = null;
+    renderScenarioButtons();
+  }
+
+  function updateInvalidFields(errors) {
+    const controls = elements.plannerForm.querySelectorAll("input, select");
+    for (const control of controls) {
+      control.removeAttribute("aria-invalid");
+    }
+    const matchers = [
+      [/Room length/, elements.roomLength],
+      [/Room width/, elements.roomWidth],
+      [/Room height/, elements.roomHeight],
+      [/Outdoor AQI/, elements.outdoorAqi],
+      [/Outdoor PM2\.5/, elements.outdoorPm25],
+      [/Initial indoor PM2\.5/, elements.initialIndoorPm25],
+      [/Custom infiltration/, elements.customAch],
+      [/penetration factor/, elements.penetrationFactor],
+      [/Deposition rate/, elements.depositionRate],
+      [/Indoor source rate|custom indoor source/, elements.customSourceRate],
+      [/source start minute/, elements.sourceStart],
+      [/source duration/, elements.sourceDuration],
+      [/Purifier runtime/, elements.hoursPerDay],
+      [/Electricity rate/, elements.electricityRate]
+    ];
+    for (const error of errors) {
+      for (const [pattern, element] of matchers) {
+        if (pattern.test(error) && element) {
+          element.setAttribute("aria-invalid", "true");
+        }
+      }
+      const purifierMatch = error.match(/^Purifier (\d+):/);
+      if (purifierMatch) {
+        const row = elements.fleetList.querySelector(`.fleet-row[data-index="${Number(purifierMatch[1]) - 1}"]`);
+        if (row) {
+          const detail = error.toLowerCase();
+          let selector = "input, select";
+          if (detail.includes("unknown purifier")) {
+            selector = 'select[data-field="type"]';
+          } else if (detail.includes("count")) {
+            selector = 'input[data-field="count"]';
+          } else if (detail.includes("speed")) {
+            selector = 'select[data-field="speed"]';
+          } else if (detail.includes("cfm") || detail.includes("cadr")) {
+            selector = 'input[data-field="flow"]';
+          } else if (detail.includes("watts")) {
+            selector = 'input[data-field="watts"]';
+          } else if (detail.includes("upfrontcost") || detail.includes("upfront cost")) {
+            selector = 'input[data-field="upfrontCost"]';
+          } else if (detail.includes("filter interval") || detail.includes("filterintervalmonths")) {
+            selector = 'input[data-field="filterIntervalMonths"]';
+          } else if (detail.includes("replacementfiltercost") || detail.includes("replacement filter cost")) {
+            selector = 'input[data-field="replacementFilterCost"]';
+          }
+          for (const control of row.querySelectorAll(selector)) {
+            control.setAttribute("aria-invalid", "true");
+          }
+        }
+      }
+    }
+  }
+
+  function getSystemTheme() {
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+
+  function applyTheme(theme) {
+    const resolved = theme || getSystemTheme();
+    document.documentElement.dataset.theme = resolved;
+    const themeColor = document.querySelector('meta[name="theme-color"]');
+    if (themeColor) {
+      themeColor.setAttribute("content", resolved === "dark" ? "#0d1918" : "#0b5f59");
+    }
+    elements.themeLabel.textContent = resolved === "dark" ? "Light" : "Dark";
+    elements.themeToggle.setAttribute("aria-label", resolved === "dark" ? "Switch to light theme" : "Switch to dark theme");
+  }
+
+  function persistState() {
+    try {
+      const snapshot = engine.exportSnapshot(state.input, {
+        selectedScenario: state.activeScenario,
+        theme: state.theme
+      });
+      localStorage.setItem(STORAGE_KEY, snapshot);
+    } catch (error) {
+      return false;
+    }
+    return true;
+  }
+
+  function restoreAutosavedState() {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (!saved) {
+        return;
+      }
+      const restored = engine.restoreSnapshot(saved);
+      state.input = restored.input;
+      state.activeScenario = restored.selectedScenario;
+      state.theme = restored.theme;
+    } catch (error) {
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch (removeError) {
+        void removeError;
+      }
+    }
+  }
+
+  function unitLabels() {
+    const metric = currentUnitsAreMetric();
+    elements.lengthLabel.textContent = metric ? "Length, m" : "Length, ft";
+    elements.widthLabel.textContent = metric ? "Width, m" : "Width, ft";
+    elements.heightLabel.textContent = metric ? "Ceiling, m" : "Ceiling, ft";
+  }
+
+  function syncConditionalControls() {
+    const pmMode = elements.outdoorMode.value === "pm25";
+    elements.outdoorAqiField.hidden = pmMode;
+    elements.outdoorPm25Field.hidden = !pmMode;
+    elements.outdoorAqi.required = !pmMode;
+    elements.outdoorPm25.required = pmMode;
+    const customEnvelope = elements.envelopeSelect.value === "custom";
+    elements.customAchField.hidden = !customEnvelope;
+    elements.customAch.required = customEnvelope;
+    const customSource = elements.sourceType.value === "custom";
+    elements.customSourceRateField.hidden = !customSource;
+    elements.customSourceRate.required = customSource;
+    const continuous = elements.sourceContinuous.checked;
+    elements.sourceStart.disabled = continuous;
+    elements.sourceDuration.disabled = continuous;
+    unitLabels();
+  }
+
+  function setInputValue(element, value) {
+    element.value = value === null || value === undefined || Number.isNaN(value) ? "" : String(roundTo(Number(value), 4));
+  }
+
+  function syncControls() {
+    const input = state.input;
+    elements.unitsImperial.checked = input.units !== "metric";
+    elements.unitsMetric.checked = input.units === "metric";
+    setInputValue(elements.roomLength, input.room.length);
+    setInputValue(elements.roomWidth, input.room.width);
+    setInputValue(elements.roomHeight, input.room.height);
+    elements.outdoorMode.value = input.outdoorMode || "aqi";
+    setInputValue(elements.outdoorAqi, input.outdoorAqi);
+    setInputValue(elements.outdoorPm25, input.outdoorPm25);
+    setInputValue(elements.initialIndoorPm25, input.initialIndoorPm25);
+    elements.envelopeSelect.value = input.envelope || "average";
+    setInputValue(elements.customAch, input.customAch);
+    setInputValue(elements.penetrationFactor, input.penetrationFactor);
+    setInputValue(elements.depositionRate, input.depositionRatePerHour);
+    const source = input.indoorSource || { type: "none" };
+    elements.sourceType.value = source.type || "none";
+    setInputValue(elements.customSourceRate, source.rateUgPerHour);
+    setInputValue(elements.sourceStart, source.startMinute);
+    setInputValue(elements.sourceDuration, source.durationMinutes);
+    elements.sourceContinuous.checked = source.continuous === true;
+    setInputValue(elements.hoursPerDay, input.hoursPerDay);
+    setInputValue(elements.electricityRate, input.electricityRatePerKwh);
+    syncConditionalControls();
+  }
+
+  function cleanerDefaults(type) {
+    const base = { type, count: 1 };
+    if (type === "corsi_rosenthal") {
+      base.speed = "medium";
+    }
+    if (type === "custom") {
+      base.cfm = 150;
+      base.watts = 50;
+      base.upfrontCost = 100;
+      base.replacementFilterCost = 40;
+      base.filterIntervalMonths = 12;
+    }
+    return base;
+  }
+
+  function cleanerChoices(selected) {
+    return Object.keys(engine.CLEANER_PRESETS).map((type) => {
+      const preset = engine.CLEANER_PRESETS[type];
+      const option = document.createElement("option");
+      option.value = type;
+      option.textContent = preset.label;
+      option.selected = type === selected;
+      return option;
+    });
+  }
+
+  function labeledFleetField(labelText, control) {
+    const label = makeElement("label", "fleet-field");
+    label.appendChild(makeElement("span", null, labelText));
+    label.appendChild(control);
+    return label;
+  }
+
+  function numberControl(value, attrs, data) {
+    const input = document.createElement("input");
+    input.type = "number";
+    input.inputMode = "decimal";
+    for (const [key, attrValue] of Object.entries(attrs || {})) {
+      input.setAttribute(key, String(attrValue));
+    }
+    input.value = value === undefined || value === null ? "" : String(roundTo(Number(value), 4));
+    for (const [key, dataValue] of Object.entries(data || {})) {
+      input.dataset[key] = String(dataValue);
+    }
+    return input;
+  }
+
+  function renderFleetControls() {
+    clearNode(elements.fleetList);
+    state.input.cleaners.forEach((cleaner, index) => {
+      const row = makeElement("div", "fleet-row");
+      row.dataset.index = String(index);
+      const top = makeElement("div", "fleet-row-top");
+      const typeSelect = document.createElement("select");
+      typeSelect.dataset.field = "type";
+      typeSelect.dataset.index = String(index);
+      typeSelect.setAttribute("aria-label", `Purifier ${index + 1} type`);
+      for (const option of cleanerChoices(cleaner.type)) {
+        typeSelect.appendChild(option);
+      }
+      top.appendChild(labeledFleetField("Purifier", typeSelect));
+      const countInput = numberControl(cleaner.count || 1, { min: 1, max: 20, step: 1, inputmode: "numeric" }, { field: "count", index });
+      top.appendChild(labeledFleetField("Count", countInput));
+      const remove = makeElement("button", "remove-cleaner", "Remove");
+      remove.type = "button";
+      remove.dataset.index = String(index);
+      remove.setAttribute("aria-label", `Remove purifier ${index + 1}`);
+      top.appendChild(remove);
+      row.appendChild(top);
+
+      const bottom = makeElement("div", cleaner.type === "custom" ? "fleet-row-bottom custom-grid" : "fleet-row-bottom");
+      if (cleaner.type === "corsi_rosenthal") {
+        const speedSelect = document.createElement("select");
+        speedSelect.dataset.field = "speed";
+        speedSelect.dataset.index = String(index);
+        speedSelect.setAttribute("aria-label", `Purifier ${index + 1} speed`);
+        for (const speed of ["medium", "high"]) {
+          const option = document.createElement("option");
+          option.value = speed;
+          option.textContent = speed === "medium" ? "Medium, 450 CFM" : "High, 600 CFM";
+          option.selected = cleaner.speed === speed;
+          speedSelect.appendChild(option);
+        }
+        bottom.appendChild(labeledFleetField("Fan speed", speedSelect));
+      }
+      if (cleaner.type === "custom") {
+        const metric = currentUnitsAreMetric();
+        const flowValue = metric ? engine.cfmToM3h(cleaner.cfm || 0) : cleaner.cfm;
+        const flow = numberControl(flowValue, { min: 1, step: 1 }, { field: "flow", index });
+        bottom.appendChild(labeledFleetField(metric ? "CADR, m³/h" : "CADR, CFM", flow));
+        const watts = numberControl(cleaner.watts, { min: 0, step: 1 }, { field: "watts", index });
+        bottom.appendChild(labeledFleetField("Watts", watts));
+        const upfront = numberControl(cleaner.upfrontCost, { min: 0, step: 1 }, { field: "upfrontCost", index });
+        bottom.appendChild(labeledFleetField("Upfront $", upfront));
+        const filter = numberControl(cleaner.replacementFilterCost, { min: 0, step: 1 }, { field: "replacementFilterCost", index });
+        bottom.appendChild(labeledFleetField("Filter $", filter));
+        const interval = numberControl(cleaner.filterIntervalMonths, { min: 1, step: 1 }, { field: "filterIntervalMonths", index });
+        bottom.appendChild(labeledFleetField("Filter months", interval));
+      }
+      if (bottom.childElementCount > 0) {
+        row.appendChild(bottom);
+      }
+      elements.fleetList.appendChild(row);
+    });
+    if (state.input.cleaners.length === 0) {
+      const empty = makeElement("p", "control-note", "No purifiers. The dashed unfiltered curve and the filtered curve are the same until you add one.");
+      elements.fleetList.appendChild(empty);
+    }
+  }
+
+  function renderScenarioButtons() {
+    clearNode(elements.scenarioList);
+    for (const scenario of engine.getStarterScenarios()) {
+      const button = makeElement("button", "scenario-button");
+      button.type = "button";
+      button.dataset.scenario = scenario.id;
+      button.setAttribute("aria-pressed", state.activeScenario === scenario.id ? "true" : "false");
+      button.appendChild(makeElement("strong", null, scenario.title));
+      button.appendChild(makeElement("small", null, scenario.subtitle));
+      elements.scenarioList.appendChild(button);
+    }
+  }
+
+  function convertRoomDimensions(toMetric) {
+    const room = state.input.room;
+    for (const key of ["length", "width", "height"]) {
+      if (!Number.isFinite(room[key])) {
+        continue;
+      }
+      room[key] = toMetric ? engine.feetToMeters(room[key]) : engine.metersToFeet(room[key]);
+    }
+  }
+
+  function bindSimpleControls() {
+    elements.plannerForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+    });
+    elements.unitsImperial.addEventListener("change", () => {
+      if (state.input.units !== "imperial") {
+        convertRoomDimensions(false);
+        state.input.units = "imperial";
+        markManualEdit();
+        syncControls();
+        renderFleetControls();
+        updateModel();
+      }
+    });
+    elements.unitsMetric.addEventListener("change", () => {
+      if (state.input.units !== "metric") {
+        convertRoomDimensions(true);
+        state.input.units = "metric";
+        markManualEdit();
+        syncControls();
+        renderFleetControls();
+        updateModel();
+      }
+    });
+
+    const roomBindings = [
+      [elements.roomLength, "length"],
+      [elements.roomWidth, "width"],
+      [elements.roomHeight, "height"]
+    ];
+    for (const [element, key] of roomBindings) {
+      element.addEventListener("input", () => {
+        state.input.room[key] = asInputNumber(element.value);
+        markManualEdit();
+        updateModel();
+      });
+    }
+
+    elements.outdoorMode.addEventListener("change", () => {
+      state.input.outdoorMode = elements.outdoorMode.value;
+      markManualEdit();
+      updateModel();
+    });
+    elements.outdoorAqi.addEventListener("input", () => {
+      state.input.outdoorAqi = asInputNumber(elements.outdoorAqi.value);
+      markManualEdit();
+      updateModel();
+    });
+    elements.outdoorPm25.addEventListener("input", () => {
+      state.input.outdoorPm25 = asInputNumber(elements.outdoorPm25.value);
+      markManualEdit();
+      updateModel();
+    });
+    elements.initialIndoorPm25.addEventListener("input", () => {
+      state.input.initialIndoorPm25 = asInputNumber(elements.initialIndoorPm25.value);
+      markManualEdit();
+      updateModel();
+    });
+    elements.envelopeSelect.addEventListener("change", () => {
+      state.input.envelope = elements.envelopeSelect.value;
+      if (state.input.envelope === "custom" && !Number.isFinite(state.input.customAch)) {
+        state.input.customAch = 0.5;
+      }
+      markManualEdit();
+      syncControls();
+      updateModel();
+    });
+    elements.customAch.addEventListener("input", () => {
+      state.input.customAch = asInputNumber(elements.customAch.value);
+      markManualEdit();
+      updateModel();
+    });
+    elements.penetrationFactor.addEventListener("input", () => {
+      state.input.penetrationFactor = asInputNumber(elements.penetrationFactor.value);
+      markManualEdit();
+      updateModel();
+    });
+    elements.depositionRate.addEventListener("input", () => {
+      state.input.depositionRatePerHour = asInputNumber(elements.depositionRate.value);
+      markManualEdit();
+      updateModel();
+    });
+    elements.sourceType.addEventListener("change", () => {
+      const old = state.input.indoorSource || {};
+      state.input.indoorSource = {
+        type: elements.sourceType.value,
+        startMinute: Number.isFinite(old.startMinute) ? old.startMinute : 0,
+        durationMinutes: Number.isFinite(old.durationMinutes) ? old.durationMinutes : 30,
+        continuous: old.continuous === true
+      };
+      if (elements.sourceType.value === "custom") {
+        state.input.indoorSource.rateUgPerHour = Number.isFinite(old.rateUgPerHour) && old.rateUgPerHour > 0 ? old.rateUgPerHour : 5000;
+      }
+      markManualEdit();
+      syncControls();
+      updateModel();
+    });
+    elements.customSourceRate.addEventListener("input", () => {
+      state.input.indoorSource.rateUgPerHour = asInputNumber(elements.customSourceRate.value);
+      markManualEdit();
+      updateModel();
+    });
+    elements.sourceStart.addEventListener("input", () => {
+      state.input.indoorSource.startMinute = asInputNumber(elements.sourceStart.value);
+      markManualEdit();
+      updateModel();
+    });
+    elements.sourceDuration.addEventListener("input", () => {
+      state.input.indoorSource.durationMinutes = asInputNumber(elements.sourceDuration.value);
+      markManualEdit();
+      updateModel();
+    });
+    elements.sourceContinuous.addEventListener("change", () => {
+      state.input.indoorSource.continuous = elements.sourceContinuous.checked;
+      markManualEdit();
+      syncControls();
+      updateModel();
+    });
+    elements.hoursPerDay.addEventListener("input", () => {
+      state.input.hoursPerDay = asInputNumber(elements.hoursPerDay.value);
+      markManualEdit();
+      updateModel();
+    });
+    elements.electricityRate.addEventListener("input", () => {
+      state.input.electricityRatePerKwh = asInputNumber(elements.electricityRate.value);
+      markManualEdit();
+      updateModel();
+    });
+  }
+
+  function handleFleetControl(event) {
+    const target = event.target;
+    if (!target.dataset || target.dataset.field === undefined) {
+      return;
+    }
+    const index = Number(target.dataset.index);
+    const cleaner = state.input.cleaners[index];
+    if (!cleaner) {
+      return;
+    }
+    const field = target.dataset.field;
+    if (field === "type") {
+      state.input.cleaners[index] = { ...cleanerDefaults(target.value), count: cleaner.count };
+    } else if (field === "count") {
+      cleaner.count = asInputNumber(target.value);
+    } else if (field === "speed") {
+      cleaner.speed = target.value;
+    } else if (field === "flow") {
+      const flow = asInputNumber(target.value);
+      cleaner.cfm = currentUnitsAreMetric() && Number.isFinite(flow) ? engine.m3hToCfm(flow) : flow;
+    } else if (["watts", "upfrontCost", "replacementFilterCost", "filterIntervalMonths"].includes(field)) {
+      cleaner[field] = asInputNumber(target.value);
+    }
+    markManualEdit();
+    if (field === "type") {
+      renderFleetControls();
+    }
+    updateModel();
+  }
+
+  function bindFleetControls() {
+    elements.fleetList.addEventListener("input", handleFleetControl);
+    elements.fleetList.addEventListener("change", handleFleetControl);
+    elements.fleetList.addEventListener("click", (event) => {
+      const button = event.target.closest(".remove-cleaner");
+      if (!button) {
+        return;
+      }
+      const index = Number(button.dataset.index);
+      state.input.cleaners.splice(index, 1);
+      markManualEdit();
+      renderFleetControls();
+      updateModel();
+    });
+    elements.addCleanerButton.addEventListener("click", () => {
+      state.input.cleaners.push(cleanerDefaults("corsi_rosenthal"));
+      markManualEdit();
+      renderFleetControls();
+      updateModel();
+    });
+  }
+
+  function scenarioSelected(id) {
+    const scenario = engine.getScenario(id);
+    if (!scenario) {
+      return;
+    }
+    state.input = clone(scenario.input);
+    state.activeScenario = id;
+    syncControls();
+    renderFleetControls();
+    renderScenarioButtons();
+    updateModel();
+    setMessage(`Loaded ${scenario.title}.`, "success");
+  }
+
+  function resultStatusNarrative(result) {
+    const safeText = result.times.goodMinutes === null
+      ? "it does not reach the Good threshold within 180 minutes"
+      : result.times.goodMinutes === 0
+        ? "it starts at or below the Good threshold"
+        : `it reaches the Good threshold in about ${formatMinutes(result.times.goodMinutes)}`;
+    const targetText = result.fleet.meetsCleanRoomTarget
+      ? "The fleet meets the 5 or more equivalent clean-air changes target."
+      : "The fleet is below the 5 or more equivalent clean-air changes target.";
+    return `At steady state the clean room is modeled at ${formatPm(result.steadyState.pm25)} with AQI ${result.steadyState.aqi}, and ${safeText}. ${targetText}`;
+  }
+
+  function renderSummary(result) {
+    elements.resultNarrative.textContent = resultStatusNarrative(result);
+    elements.steadyAqi.textContent = String(result.steadyState.aqi);
+    elements.steadyCategory.textContent = result.steadyState.category;
+    elements.aqiCaption.textContent = "steady-state indoor AQI";
+    const token = pm25Token(result.steadyState.pm25);
+    elements.aqiBadge.className = `aqi-badge category-${token}`;
+    elements.outdoorKpi.textContent = `AQI ${result.outdoor.aqi}`;
+    elements.outdoorKpiSub.textContent = `${formatPm(result.outdoor.pm25)}, ${result.outdoor.category}`;
+    elements.endKpi.textContent = formatPm(result.end.filteredPm25);
+    elements.endKpiSub.textContent = `AQI ${result.end.filteredAqi}, ${result.end.filteredCategory}`;
+    elements.timeGoodKpi.textContent = formatMinutes(result.times.goodMinutes);
+    elements.timeModerateKpi.textContent = result.times.moderateMinutes === null
+      ? "Moderate threshold not reached in 180 min"
+      : `Moderate threshold in ${formatMinutes(result.times.moderateMinutes)}`;
+    elements.eachKpi.textContent = `${formatNumber(result.fleet.equivalentAirChangesPerHour, 2)} eACH`;
+    elements.targetKpi.textContent = result.fleet.meetsCleanRoomTarget ? "5+ clean-room target met" : "below the 5+ target";
+    elements.reductionKpi.textContent = `${formatNumber(result.percentReductionAtEnd, 1)}%*`;
+    elements.lossKpi.textContent = `* sample model estimate, ${formatNumber(result.fleet.totalCadrCfm, 0)} CFM total CADR`;
+    elements.healthGuidanceText.textContent = `${result.outdoor.category} outdoor guidance: ${result.outdoor.healthGuidance} Sensitive-group note: ${result.outdoor.sensitiveGuidance}`;
+    elements.printBrief.textContent = engine.exportMarkdownBrief(result);
+  }
+
+  function pm25Token(pm25) {
+    return engine.pm25ToAqi(pm25).colorToken;
+  }
+
+  function chartScale(value, inMin, inMax, outMin, outMax) {
+    return outMin + ((value - inMin) * (outMax - outMin) / (inMax - inMin));
+  }
+
+  function linePath(points, xScale, yScale) {
+    return points.map((point, index) => `${index === 0 ? "M" : "L"}${roundTo(xScale(point.minute), 2)},${roundTo(yScale(point.filteredPm25), 2)}`).join(" ");
+  }
+
+  function unfilteredLinePath(points, xScale, yScale) {
+    return points.map((point, index) => `${index === 0 ? "M" : "L"}${roundTo(xScale(point.minute), 2)},${roundTo(yScale(point.unfilteredPm25), 2)}`).join(" ");
+  }
+
+  function renderDecayChart(result) {
+    clearNode(elements.decayChart);
+    const width = 760;
+    const height = 380;
+    const margin = { top: 26, right: 26, bottom: 48, left: 62 };
+    const plotWidth = width - margin.left - margin.right;
+    const plotHeight = height - margin.top - margin.bottom;
+    const duration = result.end.minute;
+    const maxSeries = result.series.reduce((max, point) => Math.max(max, point.filteredPm25, point.unfilteredPm25), 0);
+    const yMax = Math.max(60, maxSeries * 1.08, result.outdoor.pm25 * 1.03);
+    const xScale = (minute) => margin.left + chartScale(minute, 0, duration, 0, plotWidth);
+    const yScale = (pm25) => margin.top + plotHeight - chartScale(pm25, 0, yMax, 0, plotHeight);
+    const svg = svgElement("svg", {
+      viewBox: `0 0 ${width} ${height}`,
+      role: "img",
+      "aria-labelledby": "decayChartTitle decayChartDesc",
+      preserveAspectRatio: "xMidYMid meet"
+    });
+    svg.appendChild(svgElement("title", { id: "decayChartTitle" }, "180 minute indoor PM2.5 decay curve"));
+    svg.appendChild(svgElement("desc", { id: "decayChartDesc" }, `Filtered indoor PM2.5 falls to ${formatPm(result.end.filteredPm25)} at minute ${duration}. The dashed unfiltered baseline ends at ${formatPm(result.end.unfilteredPm25)}.`));
+
+    const bands = [
+      { low: 0, high: 9, fill: "var(--good-band)" },
+      { low: 9, high: 35.4, fill: "var(--moderate-band)" },
+      { low: 35.4, high: 55.4, fill: "var(--usg-band)" },
+      { low: 55.4, high: yMax, fill: "var(--unhealthy-band)" }
+    ];
+    for (const band of bands) {
+      const y1 = yScale(Math.min(band.high, yMax));
+      const y2 = yScale(Math.max(band.low, 0));
+      svg.appendChild(svgElement("rect", {
+        x: margin.left,
+        y: y1,
+        width: plotWidth,
+        height: Math.max(0, y2 - y1),
+        fill: band.fill
+      }));
+    }
+
+    const source = result.input.indoorSource;
+    if (source && source.rateUgPerHour > 0 && !source.continuous && source.durationMinutes > 0) {
+      const x1 = xScale(Math.max(0, source.startMinute));
+      const x2 = xScale(Math.min(duration, source.startMinute + source.durationMinutes));
+      if (x2 > x1) {
+        svg.appendChild(svgElement("rect", {
+          x: x1,
+          y: margin.top,
+          width: x2 - x1,
+          height: plotHeight,
+          "class": "source-band"
+        }));
+      }
+    }
+
+    const yTicks = 5;
+    for (let i = 0; i <= yTicks; i += 1) {
+      const value = (yMax / yTicks) * i;
+      const y = yScale(value);
+      svg.appendChild(svgElement("line", { x1: margin.left, x2: width - margin.right, y1: y, y2: y, "class": "grid-line" }));
+      svg.appendChild(svgElement("text", { x: margin.left - 9, y: y + 4, "text-anchor": "end", "class": "axis-text" }, formatNumber(value, 0)));
+    }
+    for (let minute = 0; minute <= duration; minute += 30) {
+      const x = xScale(minute);
+      svg.appendChild(svgElement("line", { x1: x, x2: x, y1: margin.top, y2: height - margin.bottom, "class": "grid-line", opacity: 0.45 }));
+      svg.appendChild(svgElement("text", { x, y: height - 19, "text-anchor": "middle", "class": "axis-text" }, String(minute)));
+    }
+    svg.appendChild(svgElement("text", { x: margin.left, y: 15, "class": "chart-title-text" }, "PM2.5, µg/m³"));
+    svg.appendChild(svgElement("text", { x: width - margin.right, y: 15, "text-anchor": "end", "class": "axis-text" }, "minutes"));
+
+    for (const threshold of [
+      { value: 9, label: "Good 9.0", color: "#3f9d6a" },
+      { value: 35.4, label: "Moderate 35.4", color: "#9d7f19" },
+      { value: 55.4, label: "USG 55.4", color: "#ad5d2c" }
+    ]) {
+      if (threshold.value <= yMax) {
+        const y = yScale(threshold.value);
+        svg.appendChild(svgElement("line", { x1: margin.left, x2: width - margin.right, y1: y, y2: y, stroke: threshold.color, "class": "threshold-line" }));
+        svg.appendChild(svgElement("text", { x: width - margin.right - 4, y: y - 5, "text-anchor": "end", "class": "chart-label" }, threshold.label));
+      }
+    }
+
+    svg.appendChild(svgElement("path", { d: unfilteredLinePath(result.series, xScale, yScale), "class": "unfiltered-path" }));
+    svg.appendChild(svgElement("path", { d: linePath(result.series, xScale, yScale), "class": "filtered-path" }));
+
+    const goodTime = result.times.goodMinutes;
+    if (goodTime !== null && goodTime <= duration) {
+      const cx = xScale(goodTime);
+      const cy = yScale(9);
+      svg.appendChild(svgElement("circle", { cx, cy, r: 6, "class": "safe-marker" }));
+      const label = goodTime === 0 ? "Safe at start" : `Safe in ${formatNumber(goodTime, 1)} min`;
+      const labelX = Math.min(width - margin.right - 128, Math.max(margin.left + 4, cx + 10));
+      const labelY = Math.max(margin.top + 5, cy - 32);
+      svg.appendChild(svgElement("rect", { x: labelX, y: labelY, width: 122, height: 25, "class": "safe-label-background" }));
+      svg.appendChild(svgElement("text", { x: labelX + 61, y: labelY + 17, "text-anchor": "middle", "class": "chart-label" }, label));
+    } else {
+      svg.appendChild(svgElement("text", { x: width - margin.right - 4, y: margin.top + 18, "text-anchor": "end", "class": "chart-label" }, "Good threshold not reached in 180 min"));
+    }
+
+    elements.decayChart.appendChild(svg);
+  }
+
+  function renderCostChart(comparison, input) {
+    clearNode(elements.costChart);
+    const rows = [
+      { label: "Medium HEPA", sublabel: "240 CFM", value: comparison.family.commercial.costPer100Cfm, className: "commercial" },
+      { label: "Classroom HEPA", sublabel: "450 CFM", value: comparison.school.commercial.costPer100Cfm, className: "commercial" },
+      { label: "DIY CR box", sublabel: "450 CFM medium", value: comparison.family.diy.costPer100Cfm, className: "diy" }
+    ];
+    const width = 680;
+    const height = 260;
+    const margin = { top: 22, right: 86, bottom: 38, left: 142 };
+    const plotWidth = width - margin.left - margin.right;
+    const rowHeight = 58;
+    const maxValue = Math.max(...rows.map((row) => row.value)) * 1.12;
+    const svg = svgElement("svg", {
+      viewBox: `0 0 ${width} ${height}`,
+      role: "img",
+      "aria-labelledby": "costChartTitle costChartDesc",
+      preserveAspectRatio: "xMidYMid meet"
+    });
+    svg.appendChild(svgElement("title", { id: "costChartTitle" }, "Five year cost per 100 CFM comparison"));
+    svg.appendChild(svgElement("desc", { id: "costChartDesc" }, `The DIY Corsi-Rosenthal box costs ${formatMoney(comparison.family.diy.costPer100Cfm)} per 100 CFM over five years, compared with ${formatMoney(comparison.family.commercial.costPer100Cfm)} for a medium commercial HEPA purifier.`));
+    svg.appendChild(svgElement("text", { x: margin.left, y: 14, "class": "chart-title-text" }, `Five year total ownership cost per 100 CFM, ${formatNumber(input.hoursPerDay, 1)} h/day`));
+    rows.forEach((row, index) => {
+      const y = margin.top + 18 + index * rowHeight;
+      const barWidth = (row.value / maxValue) * plotWidth;
+      svg.appendChild(svgElement("text", { x: margin.left - 10, y: y + 17, "text-anchor": "end", "class": "chart-label" }, row.label));
+      svg.appendChild(svgElement("text", { x: margin.left - 10, y: y + 34, "text-anchor": "end", "class": "axis-text" }, row.sublabel));
+      svg.appendChild(svgElement("rect", { x: margin.left, y, width: barWidth, height: 34, "class": `cost-bar ${row.className}` }));
+      svg.appendChild(svgElement("text", { x: margin.left + barWidth + 8, y: y + 23, "class": "cost-value" }, formatMoney(row.value)));
+    });
+    const axisY = margin.top + 18 + rows.length * rowHeight - 8;
+    svg.appendChild(svgElement("line", { x1: margin.left, x2: width - margin.right, y1: axisY, y2: axisY, "class": "grid-line" }));
+    for (let i = 0; i <= 2; i += 1) {
+      const value = (maxValue / 2) * i;
+      const x = margin.left + (value / maxValue) * plotWidth;
+      svg.appendChild(svgElement("text", { x, y: axisY + 20, "text-anchor": "middle", "class": "axis-text" }, `$${formatNumber(value, 0)}`));
+    }
+    elements.costChart.appendChild(svg);
+  }
+
+  function renderSavings(comparison) {
+    clearNode(elements.savingsGrid);
+    const cards = [
+      {
+        title: "Family room comparison",
+        savings: comparison.family.totalCostSavings,
+        detail: `${comparison.family.matchedCommercialCount} medium HEPA units at ${comparison.family.matchedCommercialCfm} CFM versus one DIY box at ${comparison.family.diy.totalCadrCfm} CFM. Per 100 CFM the DIY box saves ${formatMoney(comparison.family.costPer100CfmSavings)}.`
+      },
+      {
+        title: "Classroom comparison",
+        savings: comparison.school.totalCostSavings,
+        detail: `One classroom HEPA unit versus one DIY box at comparable 450 CFM class delivery. Per 100 CFM the DIY box saves ${formatMoney(comparison.school.costPer100CfmSavings)}.`
+      }
+    ];
+    for (const card of cards) {
+      const node = makeElement("article", "savings-card");
+      node.appendChild(makeElement("strong", null, `Save ${formatMoney(card.savings)} in 5 years`));
+      node.appendChild(makeElement("span", null, `${card.title}. ${card.detail}`));
+      elements.savingsGrid.appendChild(node);
+    }
+  }
+
+  function renderMasks(result) {
+    clearNode(elements.maskGrid);
+    const indoorPm25 = result.end.filteredPm25;
+    const rows = engine.estimateMaskSet(result.outdoor.pm25, indoorPm25);
+    for (const row of rows) {
+      const card = makeElement("article", row.mask === "n95" ? "mask-card best" : "mask-card");
+      card.appendChild(makeElement("h3", null, row.label));
+      const reduction = makeElement("div", "mask-stat");
+      reduction.appendChild(makeElement("strong", null, `${formatNumber(row.reductionPercent, 0)}%`));
+      reduction.appendChild(makeElement("span", null, "estimated reduction"));
+      card.appendChild(reduction);
+      const outdoor = makeElement("div", "mask-stat");
+      outdoor.appendChild(makeElement("strong", null, formatPm(row.outdoor.effectivePm25)));
+      outdoor.appendChild(makeElement("span", null, `outdoor equivalent AQI ${row.outdoor.effectiveAqi}`));
+      card.appendChild(outdoor);
+      const indoor = makeElement("div", "mask-stat");
+      indoor.appendChild(makeElement("strong", null, formatPm(row.indoor.effectivePm25)));
+      indoor.appendChild(makeElement("span", null, `indoor equivalent AQI ${row.indoor.effectiveAqi} at minute ${result.end.minute}`));
+      card.appendChild(indoor);
+      card.appendChild(makeElement("p", null, row.note));
+      elements.maskGrid.appendChild(card);
+    }
+  }
+
+  function renderChecklist() {
+    clearNode(elements.buildChecklist);
+    for (const item of engine.corsiRosenthalChecklist()) {
+      const li = document.createElement("li");
+      li.appendChild(makeElement("strong", null, item.title));
+      li.appendChild(makeElement("span", null, item.detail));
+      elements.buildChecklist.appendChild(li);
+    }
+  }
+
+  function errorNote(title, message) {
+    const node = makeElement("div", "error-panel");
+    node.appendChild(makeElement("strong", null, title));
+    node.appendChild(makeElement("span", null, message));
+    return node;
+  }
+
+  function renderInputError(message) {
+    currentResult = null;
+    currentEconomics = null;
+    currentComparison = null;
+    elements.resultNarrative.textContent = "The forecast is paused until every planner input is valid.";
+    elements.steadyAqi.textContent = "-";
+    elements.steadyCategory.textContent = "Check inputs";
+    elements.aqiCaption.textContent = "forecast paused";
+    elements.aqiBadge.className = "aqi-badge category-error";
+    elements.outdoorKpi.textContent = "-";
+    elements.outdoorKpiSub.textContent = "waiting for valid input";
+    elements.endKpi.textContent = "-";
+    elements.endKpiSub.textContent = "waiting for valid input";
+    elements.timeGoodKpi.textContent = "-";
+    elements.timeModerateKpi.textContent = "waiting for valid input";
+    elements.eachKpi.textContent = "-";
+    elements.targetKpi.textContent = "waiting for valid input";
+    elements.reductionKpi.textContent = "-";
+    elements.lossKpi.textContent = "waiting for valid input";
+    elements.healthGuidanceText.textContent = "Health guidance is paused until the planner inputs are valid.";
+    clearNode(elements.decayChart);
+    elements.decayChart.appendChild(errorNote("Forecast paused", message));
+    clearNode(elements.costChart);
+    elements.costChart.appendChild(errorNote("Cost comparison paused", message));
+    elements.costAssumptionNote.textContent = "waiting for valid input";
+    clearNode(elements.savingsGrid);
+    elements.savingsGrid.appendChild(errorNote("Savings paused", "Fix the planner inputs to compare five-year costs."));
+    clearNode(elements.maskGrid);
+    elements.maskGrid.appendChild(errorNote("Mask estimate paused", "Fix the planner inputs to estimate effective inhaled PM2.5."));
+    elements.printBrief.textContent = "Fix the planner inputs before printing an action brief.";
+  }
+
+  function renderAll() {
+    if (!currentResult || !currentComparison) {
+      return;
+    }
+    renderSummary(currentResult);
+    renderDecayChart(currentResult);
+    renderCostChart(currentComparison, state.input);
+    elements.costAssumptionNote.textContent = `${formatNumber(state.input.hoursPerDay, 1)} h/day, ${formatMoney(state.input.electricityRatePerKwh)} per kWh`;
+    renderSavings(currentComparison);
+    renderMasks(currentResult);
+  }
+
+  function updateModel() {
+    syncConditionalControls();
+    try {
+      const errors = engine.validateInput(state.input);
+      updateInvalidFields(errors);
+      if (errors.length > 0) {
+        renderInputError(errors[0]);
+        setMessage(errors[0], "error");
+        return;
+      }
+      currentResult = engine.simulateRoom(state.input);
+      currentEconomics = engine.analyzeEconomics({
+        cleaners: state.input.cleaners,
+        hoursPerDay: state.input.hoursPerDay,
+        electricityRatePerKwh: state.input.electricityRatePerKwh,
+        years: 5
+      });
+      currentComparison = engine.compareCorsiRosenthalVsCommercial({
+        hoursPerDay: state.input.hoursPerDay,
+        electricityRatePerKwh: state.input.electricityRatePerKwh
+      });
+      renderAll();
+      if (!state.activeScenario) {
+        setMessage("Custom plan autosaved locally.", "success");
+      } else {
+        setMessage("Scenario plan autosaved locally.", "success");
+      }
+      persistState();
+    } catch (error) {
+      renderInputError(error.message);
+      setMessage(error.message, "error");
+    }
+  }
+
+  function downloadBlob(filename, mimeType, text) {
+    const blob = new Blob([text], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 500);
+  }
+
+  function requireResult() {
+    if (!currentResult) {
+      setMessage("Fix the input problem before exporting.", "error");
+      return false;
+    }
+    return true;
+  }
+
+  function bindExportControls() {
+    elements.downloadTimeCsvButton.addEventListener("click", () => {
+      if (!requireResult()) {
+        return;
+      }
+      downloadBlob("airsafe-time-series.csv", "text/csv;charset=utf-8", engine.exportTimeSeriesCsv(currentResult));
+      setMessage("Time-series CSV downloaded.", "success");
+    });
+    elements.downloadCostCsvButton.addEventListener("click", () => {
+      if (!requireResult()) {
+        return;
+      }
+      downloadBlob("airsafe-cost-comparison.csv", "text/csv;charset=utf-8", engine.exportEconomicsCsv(currentEconomics));
+      setMessage("Cost CSV downloaded.", "success");
+    });
+    elements.copyMarkdownButton.addEventListener("click", async () => {
+      if (!requireResult()) {
+        return;
+      }
+      const markdown = engine.exportMarkdownBrief(currentResult);
+      try {
+        await navigator.clipboard.writeText(markdown);
+        setMessage("Markdown brief copied.", "success");
+      } catch (error) {
+        downloadBlob("airsafe-action-brief.md", "text/markdown;charset=utf-8", markdown);
+        setMessage("Clipboard was unavailable, so the Markdown brief downloaded instead.", "success");
+      }
+    });
+    elements.downloadJsonButton.addEventListener("click", () => {
+      try {
+        const json = engine.exportSnapshot(state.input, {
+          selectedScenario: state.activeScenario,
+          theme: state.theme || getSystemTheme()
+        });
+        downloadBlob("airsafe-backup.json", "application/json;charset=utf-8", json);
+        setMessage("JSON backup downloaded.", "success");
+      } catch (error) {
+        setMessage(error.message, "error");
+      }
+    });
+    elements.restoreJsonInput.addEventListener("change", () => {
+      const file = elements.restoreJsonInput.files && elements.restoreJsonInput.files[0];
+      if (!file) {
+        return;
+      }
+      const reader = new FileReader();
+      reader.addEventListener("load", () => {
+        try {
+          const restored = engine.restoreSnapshot(String(reader.result));
+          state.input = restored.input;
+          state.activeScenario = restored.selectedScenario;
+          state.theme = restored.theme;
+          applyTheme(state.theme);
+          syncControls();
+          renderFleetControls();
+          renderScenarioButtons();
+          updateModel();
+          setMessage("JSON backup restored.", "success");
+        } catch (error) {
+          setMessage(error.message, "error");
+        } finally {
+          elements.restoreJsonInput.value = "";
+        }
+      });
+      reader.addEventListener("error", () => {
+        setMessage("The backup file could not be read.", "error");
+        elements.restoreJsonInput.value = "";
+      });
+      reader.readAsText(file);
+    });
+  }
+
+  function bindScenarioControls() {
+    elements.scenarioList.addEventListener("click", (event) => {
+      const button = event.target.closest(".scenario-button");
+      if (button) {
+        scenarioSelected(button.dataset.scenario);
+      }
+    });
+  }
+
+  function bindThemeAndPrint() {
+    elements.themeToggle.addEventListener("click", () => {
+      const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+      state.theme = current === "dark" ? "light" : "dark";
+      applyTheme(state.theme);
+      persistState();
+    });
+    if (window.matchMedia) {
+      const colorScheme = window.matchMedia("(prefers-color-scheme: dark)");
+      const followSystem = () => {
+        if (!state.theme) {
+          applyTheme(null);
+        }
+      };
+      if (typeof colorScheme.addEventListener === "function") {
+        colorScheme.addEventListener("change", followSystem);
+      } else if (typeof colorScheme.addListener === "function") {
+        colorScheme.addListener(followSystem);
+      }
+    }
+    elements.printButton.addEventListener("click", () => {
+      if (!currentResult) {
+        setMessage("Fix the input problem before printing.", "error");
+        return;
+      }
+      elements.printBrief.textContent = engine.exportMarkdownBrief(currentResult);
+      window.print();
+    });
+    window.addEventListener("beforeprint", () => {
+      if (currentResult) {
+        elements.printBrief.textContent = engine.exportMarkdownBrief(currentResult);
+      }
+    });
+  }
+
+  function installProgressiveEnhancements() {
+    if (/^https?:$/.test(window.location.protocol)) {
+      const manifest = document.createElement("link");
+      manifest.rel = "manifest";
+      manifest.href = "manifest.webmanifest";
+      document.head.appendChild(manifest);
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("sw.js").catch(() => undefined);
+      }
+    }
+  }
+
+  function initialize() {
+    restoreAutosavedState();
+    applyTheme(state.theme);
+    syncControls();
+    renderFleetControls();
+    renderScenarioButtons();
+    renderChecklist();
+    bindSimpleControls();
+    bindFleetControls();
+    bindScenarioControls();
+    bindExportControls();
+    bindThemeAndPrint();
+    installProgressiveEnhancements();
+    updateModel();
+  }
+
+  initialize();
+})();
