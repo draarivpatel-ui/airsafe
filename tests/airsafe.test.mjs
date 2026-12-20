@@ -1222,7 +1222,7 @@ test("service worker activation deletes only older airsafe caches", async () => 
   const deleted = [];
   const handlers = {};
   const caches = {
-    keys: async () => ["airsafe-v1", "airsafe-v2", "foodlink-v1", "other-airsafe-v1"],
+    keys: async () => ["airsafe-v1", "airsafe-v2", "airsafe-v3", "foodlink-v1", "other-airsafe-v1"],
     delete: async (name) => deleted.push(name)
   };
   const self = { addEventListener: (type, handler) => { handlers[type] = handler; }, clients: { claim: async () => undefined } };
@@ -1230,7 +1230,7 @@ test("service worker activation deletes only older airsafe caches", async () => 
   let pending;
   handlers.activate({ waitUntil: (promise) => { pending = promise; } });
   await pending;
-  assert.deepEqual(deleted, ["airsafe-v1"]);
+  assert.deepEqual(deleted, ["airsafe-v1", "airsafe-v2"]);
 });
 
 test("README names unihacks, links its sources, and labels assumptions", () => {
