@@ -6,6 +6,7 @@
   const STORAGE_KEY = "airsafe-state-v2";
   const OLD_STORAGE_KEY = "airsafe-state-v1";
   const OLD_DEFAULT_SCENARIO = "wildfire-bedroom-hepa";
+  const DEFAULT_SPIKE_MINUTES = 30;
 
   const elements = {
     themeToggle: document.getElementById("themeToggle"),
@@ -171,6 +172,23 @@
     return id === engine.DEFAULT_SCENARIO_ID ? "classroom" : "room";
   }
 
+  function placeForSnapshot(restored) {
+    // A chosen scenario fixes the wording; only an edited plan needs the wording saved with it.
+    if (restored.selectedScenario) {
+      return placeForScenario(restored.selectedScenario);
+    }
+    return restored.place === "classroom" ? "classroom" : "room";
+  }
+
+  function snapshotOptions(theme) {
+    return {
+      selectedScenario: state.activeScenario,
+      theme,
+      // An edited plan keeps no scenario ID, so the wording it started from is saved with it.
+      place: state.activeScenario ? null : place
+    };
+  }
+
   function formatMinutes(minutes) {
     if (minutes === null || minutes === undefined) {
       return "Not reached";
@@ -277,10 +295,7 @@
 
   function persistState() {
     try {
-      const snapshot = engine.exportSnapshot(state.input, {
-        selectedScenario: state.activeScenario,
-        theme: state.theme
-      });
+      const snapshot = engine.exportSnapshot(state.input, snapshotOptions(state.theme));
       localStorage.setItem(STORAGE_KEY, snapshot);
     } catch (error) {
       return false;
@@ -309,7 +324,7 @@
           }
           return;
         }
-        place = placeForScenario(restored.selectedScenario);
+        place = placeForSnapshot(restored);
         state.input = restored.input;
         state.activeScenario = restored.selectedScenario;
         state.theme = restored.theme;
@@ -318,7 +333,7 @@
         }
         return;
       }
-      place = placeForScenario(restored.selectedScenario);
+      place = placeForSnapshot(restored);
       state.input = restored.input;
       state.activeScenario = restored.selectedScenario;
       state.theme = restored.theme;
@@ -616,10 +631,16 @@
     });
     elements.sourceType.addEventListener("change", () => {
       const old = state.input.indoorSource || {};
+      const nextType = elements.sourceType.value;
+      let durationMinutes = Number.isFinite(old.durationMinutes) ? old.durationMinutes : DEFAULT_SPIKE_MINUTES;
+      if (nextType !== "none" && (old.type || "none") === "none" && durationMinutes <= 0) {
+        // A plan with no source stores a duration of 0, which would leave the new spike switched off.
+        durationMinutes = DEFAULT_SPIKE_MINUTES;
+      }
       state.input.indoorSource = {
-        type: elements.sourceType.value,
+        type: nextType,
         startMinute: Number.isFinite(old.startMinute) ? old.startMinute : 0,
-        durationMinutes: Number.isFinite(old.durationMinutes) ? old.durationMinutes : 30,
+        durationMinutes,
         continuous: old.continuous === true
       };
       if (elements.sourceType.value === "custom") {
@@ -848,11 +869,38 @@
       : `It stays Good after ${formatMinutes(result.times.sustainedGoodMinutes)}.`;
   }
 
+  // A chart narrower than its full drawing is laid out in real pixels, so its labels keep their size
+  // instead of shrinking with the drawing.
+  function chartLayout(svg, fullWidth) {
+    let available = fullWidth;
+    if (typeof svg.getBoundingClientRect === "function") {
+      const measured = svg.getBoundingClientRect().width;
+      if (measured > 0) {
+        available = Math.round(measured);
+      }
+    }
+    const width = Math.min(available, fullWidth);
+    const fitted = width < fullWidth;
+    if (fitted && svg.style) {
+      svg.style.setProperty("--chart-text-size", "13px");
+      svg.style.setProperty("--chart-title-size", "14px");
+    }
+    return { width, fitted, fontSize: fitted ? 13 : 12 };
+  }
+
   function renderDecayChart(result) {
     clearNode(elements.decayChart);
-    const width = 760;
-    const height = 380;
-    const margin = { top: 26, right: 26, bottom: 48, left: 62 };
+    const svg = svgElement("svg", {
+      role: "img",
+      "aria-labelledby": "decayChartTitle decayChartDesc",
+      preserveAspectRatio: "xMidYMid meet"
+    });
+    elements.decayChart.appendChild(svg);
+    const { width, fitted, fontSize } = chartLayout(svg, 760);
+    const height = fitted ? Math.max(280, Math.round(width / 2)) : 380;
+    const textScale = fontSize / 12;
+    const margin = fitted ? { top: 26, right: 20, bottom: 48, left: 54 } : { top: 26, right: 26, bottom: 48, left: 62 };
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     const plotWidth = width - margin.left - margin.right;
     const plotHeight = height - margin.top - margin.bottom;
     const duration = result.end.minute;
@@ -860,12 +908,6 @@
     const yMax = Math.max(60, maxSeries * 1.08, result.outdoor.pm25 * 1.03);
     const xScale = (minute) => margin.left + chartScale(minute, 0, duration, 0, plotWidth);
     const yScale = (pm25) => margin.top + plotHeight - chartScale(pm25, 0, yMax, 0, plotHeight);
-    const svg = svgElement("svg", {
-      viewBox: `0 0 ${width} ${height}`,
-      role: "img",
-      "aria-labelledby": "decayChartTitle decayChartDesc",
-      preserveAspectRatio: "xMidYMid meet"
-    });
     svg.appendChild(svgElement("title", { id: "decayChartTitle" }, "Indoor PM2.5 over time"));
     svg.appendChild(svgElement("desc", { id: "decayChartDesc" }, `Indoor PM2.5 with purifiers peaks at ${formatPm(result.peak.pm25)} at minute ${formatNumber(result.peak.minute, 0)} and is ${formatPm(result.end.filteredPm25)} at minute ${duration}. ${staysGoodText(result)} The dashed unfiltered baseline ends at ${formatPm(result.end.unfilteredPm25)}.`));
 
@@ -907,9 +949,14 @@
       const value = (yMax / yTicks) * i;
       const y = yScale(value);
       svg.appendChild(svgElement("line", { x1: margin.left, x2: width - margin.right, y1: y, y2: y, "class": "grid-line" }));
-      svg.appendChild(svgElement("text", { x: margin.left - 9, y: y + 4, "text-anchor": "end", "class": "axis-text" }, formatNumber(value, 0)));
+      svg.appendChild(svgElement("text", { x: margin.left - 9, y: y + Math.round(fontSize * 0.33), "text-anchor": "end", "class": "axis-text" }, formatNumber(value, 0)));
     }
-    for (let minute = 0; minute <= duration; minute += 30) {
+    // Time labels thin out when the plot is too narrow to hold one every 30 minutes.
+    let tickStep = 30;
+    while (tickStep < duration && (plotWidth * tickStep) / duration < 34) {
+      tickStep *= 2;
+    }
+    for (let minute = 0; minute <= duration; minute += tickStep) {
       const x = xScale(minute);
       svg.appendChild(svgElement("line", { x1: x, x2: x, y1: margin.top, y2: height - margin.bottom, "class": "grid-line", opacity: 0.45 }));
       svg.appendChild(svgElement("text", { x, y: height - 19, "text-anchor": "middle", "class": "axis-text" }, String(minute)));
@@ -917,6 +964,15 @@
     svg.appendChild(svgElement("text", { x: margin.left, y: 15, "class": "chart-title-text" }, "PM2.5, µg/m³"));
     svg.appendChild(svgElement("text", { x: width - margin.right, y: 15, "text-anchor": "end", "class": "axis-text" }, "minutes"));
 
+    // Estimated boxes of the labels on the right, so later labels can be placed clear of them.
+    const obstacles = [];
+    const labelBox = (rightEdge, baseline, text) => ({
+      x1: rightEdge - (text.length * fontSize * 0.55) - 2,
+      x2: rightEdge,
+      y1: baseline - (fontSize * 0.8),
+      y2: baseline + (fontSize * 0.25)
+    });
+    let labelBelow = Infinity;
     for (const threshold of [
       { value: 9, label: "Good 9.0", color: "#3f9d6a" },
       { value: 35.4, label: "Moderate 35.4", color: "#9d7f19" },
@@ -924,10 +980,15 @@
     ]) {
       if (threshold.value <= yMax) {
         const y = yScale(threshold.value);
+        // A label never sits on the one under it when the bands are too close together.
+        const baseline = Math.min(y - 5, labelBelow - (fontSize + 3));
+        labelBelow = baseline;
         svg.appendChild(svgElement("line", { x1: margin.left, x2: width - margin.right, y1: y, y2: y, stroke: threshold.color, "class": "threshold-line" }));
-        svg.appendChild(svgElement("text", { x: width - margin.right - 4, y: y - 5, "text-anchor": "end", "class": "chart-label" }, threshold.label));
+        svg.appendChild(svgElement("text", { x: width - margin.right - 4, y: baseline, "text-anchor": "end", "class": "chart-label" }, threshold.label));
+        obstacles.push(labelBox(width - margin.right - 4, baseline, threshold.label));
       }
     }
+    const thresholdCount = obstacles.length;
 
     svg.appendChild(svgElement("path", { d: unfilteredLinePath(result.series, xScale, yScale), "class": "unfiltered-path" }));
     svg.appendChild(svgElement("path", { d: linePath(result.series, xScale, yScale), "class": "filtered-path" }));
@@ -937,12 +998,22 @@
     const addMarker = (minute, pm25, text, lift) => {
       const cx = xScale(minute);
       const cy = yScale(pm25);
-      const labelWidth = 16 + (text.length * 6.6);
-      const labelX = Math.min(width - margin.right - labelWidth, cx + 10);
-      const labelY = Math.max(margin.top + 5, cy - lift);
+      const labelWidth = (16 + (text.length * 6.6)) * textScale;
+      const labelHeight = 25 * textScale;
+      const labelX = Math.max(margin.left, Math.min(width - margin.right - labelWidth, cx + 10));
+      let labelY = Math.max(margin.top + 5, cy - (lift * textScale));
+      // Lift the label above any label it would land on.
+      for (let attempt = 0; attempt <= obstacles.length; attempt += 1) {
+        const hits = obstacles.filter((box) => labelX < box.x2 && labelX + labelWidth > box.x1 && labelY < box.y2 && labelY + labelHeight > box.y1);
+        if (hits.length === 0) {
+          break;
+        }
+        labelY = Math.max(margin.top + 5, Math.min(...hits.map((box) => box.y1)) - labelHeight - 2);
+      }
       svg.appendChild(svgElement("circle", { cx, cy, r: 6, "class": "good-marker" }));
-      svg.appendChild(svgElement("rect", { x: labelX, y: labelY, width: labelWidth, height: 25, "class": "good-label-background" }));
-      svg.appendChild(svgElement("text", { x: labelX + (labelWidth / 2), y: labelY + 17, "text-anchor": "middle", "class": "chart-label" }, text));
+      svg.appendChild(svgElement("rect", { x: labelX, y: labelY, width: labelWidth, height: labelHeight, "class": "good-label-background" }));
+      svg.appendChild(svgElement("text", { x: labelX + (labelWidth / 2), y: labelY + (17 * textScale), "text-anchor": "middle", "class": "chart-label" }, text));
+      obstacles.push({ x1: labelX, x2: labelX + labelWidth, y1: labelY, y2: labelY + labelHeight });
     };
     if (result.times.reboundsAboveGood) {
       const peak = result.reboundPeak;
@@ -952,10 +1023,15 @@
     if (staysGood !== null) {
       addMarker(staysGood, Math.min(9, result.initialIndoorPm25), staysGood === 0 ? "Good the whole time" : `Stays Good after ${formatMinutes(staysGood)}`, 32);
     } else {
-      svg.appendChild(svgElement("text", { x: width - margin.right - 4, y: margin.top + 18, "text-anchor": "end", "class": "chart-label" }, `Does not stay Good within ${engine.durationText(duration)}`));
+      const note = `Does not stay Good within ${engine.durationText(duration)}`;
+      let noteY = margin.top + 18;
+      for (const box of obstacles.slice(0, thresholdCount)) {
+        if (noteY + (fontSize * 0.25) > box.y1 && noteY - (fontSize * 0.8) < box.y2) {
+          noteY = box.y2 + (fontSize * 0.8) + 2;
+        }
+      }
+      svg.appendChild(svgElement("text", { x: width - margin.right - 4, y: noteY, "text-anchor": "end", "class": "chart-label" }, note));
     }
-
-    elements.decayChart.appendChild(svg);
   }
 
   function renderCostChart(comparison, input) {
@@ -965,21 +1041,25 @@
       { label: "Classroom HEPA", sublabel: "450 CFM", value: comparison.school.commercial.costPer100Cfm, className: "commercial" },
       { label: "DIY CR box", sublabel: "450 CFM medium", value: comparison.family.diy.costPer100Cfm, className: "diy" }
     ];
-    const width = 680;
-    const height = 260;
-    const margin = { top: 22, right: 86, bottom: 38, left: 142 };
-    const plotWidth = width - margin.left - margin.right;
-    const rowHeight = 58;
-    const maxValue = Math.max(...rows.map((row) => row.value)) * 1.12;
     const svg = svgElement("svg", {
-      viewBox: `0 0 ${width} ${height}`,
       role: "img",
       "aria-labelledby": "costChartTitle costChartDesc",
       preserveAspectRatio: "xMidYMid meet"
     });
+    elements.costChart.appendChild(svg);
+    const { width, fitted } = chartLayout(svg, 680);
+    const height = fitted ? 234 : 260;
+    const margin = fitted ? { top: 12, right: 72, bottom: 38, left: 138 } : { top: 22, right: 86, bottom: 38, left: 142 };
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    const plotWidth = width - margin.left - margin.right;
+    const rowHeight = 58;
+    const maxValue = Math.max(...rows.map((row) => row.value)) * 1.12;
     svg.appendChild(svgElement("title", { id: "costChartTitle" }, "Five year cost per 100 CFM comparison"));
     svg.appendChild(svgElement("desc", { id: "costChartDesc" }, `The DIY Corsi-Rosenthal box costs ${formatMoney(comparison.family.diy.costPer100Cfm)} per 100 CFM over five years, compared with ${formatMoney(comparison.family.commercial.costPer100Cfm)} for a medium commercial HEPA purifier.`));
-    svg.appendChild(svgElement("text", { x: margin.left, y: 14, "class": "chart-title-text" }, `Five year total ownership cost per 100 CFM, ${formatNumber(input.hoursPerDay, 1)} h/day`));
+    // The panel heading right above a narrow chart already gives this title with the hours beside it.
+    if (!fitted) {
+      svg.appendChild(svgElement("text", { x: margin.left, y: 14, "class": "chart-title-text" }, `Five year total ownership cost per 100 CFM, ${formatNumber(input.hoursPerDay, 1)} h/day`));
+    }
     rows.forEach((row, index) => {
       const y = margin.top + 18 + index * rowHeight;
       const barWidth = (row.value / maxValue) * plotWidth;
@@ -995,7 +1075,6 @@
       const x = margin.left + (value / maxValue) * plotWidth;
       svg.appendChild(svgElement("text", { x, y: axisY + 20, "text-anchor": "middle", "class": "axis-text" }, `$${formatNumber(value, 0)}`));
     }
-    elements.costChart.appendChild(svg);
   }
 
   function renderSavings(comparison) {
@@ -1105,13 +1184,20 @@
     renderPrintError("Fix the planner inputs before printing an action brief.");
   }
 
+  function renderCharts() {
+    if (!currentResult || !currentComparison) {
+      return;
+    }
+    renderDecayChart(currentResult);
+    renderCostChart(currentComparison, state.input);
+  }
+
   function renderAll() {
     if (!currentResult || !currentComparison) {
       return;
     }
     renderSummary(currentResult);
-    renderDecayChart(currentResult);
-    renderCostChart(currentComparison, state.input);
+    renderCharts();
     elements.costAssumptionNote.textContent = `${formatNumber(state.input.hoursPerDay, 1)} h/day, ${formatMoney(state.input.electricityRatePerKwh)} per kWh`;
     renderSavings(currentComparison);
     renderMasks(currentResult);
@@ -1195,10 +1281,7 @@
     });
     elements.downloadJsonButton.addEventListener("click", () => {
       try {
-        const json = engine.exportSnapshot(state.input, {
-          selectedScenario: state.activeScenario,
-          theme: state.theme || getSystemTheme()
-        });
+        const json = engine.exportSnapshot(state.input, snapshotOptions(state.theme || getSystemTheme()));
         downloadBlob("airsafe-backup.json", "application/json;charset=utf-8", json);
         setMessage("JSON backup downloaded.", "success");
       } catch (error) {
@@ -1216,7 +1299,7 @@
           const restored = engine.restoreSnapshot(String(reader.result));
           state.input = restored.input;
           state.activeScenario = restored.selectedScenario;
-          place = placeForScenario(restored.selectedScenario);
+          place = placeForSnapshot(restored);
           state.theme = restored.theme;
           applyTheme(state.theme);
           syncControls();
@@ -1282,6 +1365,22 @@
     });
   }
 
+  function bindResize() {
+    // Turning a phone or narrowing a window changes the width each chart is laid out for.
+    let queued = false;
+    const nextFrame = (task) => (window.requestAnimationFrame ? window.requestAnimationFrame(task) : setTimeout(task, 16));
+    window.addEventListener("resize", () => {
+      if (queued) {
+        return;
+      }
+      queued = true;
+      nextFrame(() => {
+        queued = false;
+        renderCharts();
+      });
+    });
+  }
+
   function installProgressiveEnhancements() {
     if (/^https?:$/.test(window.location.protocol)) {
       const manifest = document.createElement("link");
@@ -1306,6 +1405,7 @@
     bindScenarioControls();
     bindExportControls();
     bindThemeAndPrint();
+    bindResize();
     installProgressiveEnhancements();
     updateModel();
   }

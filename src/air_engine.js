@@ -1074,6 +1074,10 @@
     const windowText = durationText(result.end.minute);
     const worst = Math.max(result.end.filteredPm25, steady.pm25);
     const level = worst > MODERATE_THRESHOLD_PM25 ? "bad" : "caution";
+    // A Yes answer can still fall short of the clean-room target, so the detail says so.
+    const shortfall = result.fleet.meetsCleanRoomTarget
+      ? ""
+      : ` This plan cleans this ${place}'s air ${roundTo(result.fleet.equivalentAirChangesPerHour, 2)} times per hour, below the clean-room target of ${CLEAN_ROOM_TARGET_EACH} or more.`;
     const rebound = result.times.reboundsAboveGood
       ? `Fine smoke particles (PM2.5) ${result.times.goodMinutes === 0 ? "start in the Good range" : `reach the Good range at about minute ${Math.ceil(result.times.goodMinutes)}`}, then climb back to ${pmText(result.reboundPeak.pm25)} at minute ${roundTo(result.reboundPeak.minute, 0)}.`
       : "";
@@ -1082,7 +1086,7 @@
         return {
           level: "good",
           answer: "Yes.",
-          detail: `The model keeps fine smoke particles (PM2.5) in the EPA Good range, ${pmText(GOOD_THRESHOLD_PM25)} or less, for the full ${windowText}.`
+          detail: `The model keeps fine smoke particles (PM2.5) in the EPA Good range, ${pmText(GOOD_THRESHOLD_PM25)} or less, for the full ${windowText}.${shortfall}`
         };
       }
       const minutes = Math.ceil(settledBy);
@@ -1090,14 +1094,14 @@
         return {
           level: "caution",
           answer: `Yes, after about ${minutes} minutes.`,
-          detail: `${rebound} They stay Good, ${pmText(GOOD_THRESHOLD_PM25)} or less, after about minute ${minutes}.`
+          detail: `${rebound} They stay Good, ${pmText(GOOD_THRESHOLD_PM25)} or less, after about minute ${minutes}.${shortfall}`
         };
       }
       const lead = result.fleet.totalCadrCfm > 0 ? ` Start the purifiers at least ${minutes} minutes before people use the ${place}.` : "";
       return {
         level: "good",
         answer: `Yes, after about ${minutes} minutes.`,
-        detail: `Fine smoke particles (PM2.5) drop from ${pmText(result.initialIndoorPm25)} to the EPA Good range, ${pmText(GOOD_THRESHOLD_PM25)} or less, and stay there.${lead}`
+        detail: `Fine smoke particles (PM2.5) drop from ${pmText(result.initialIndoorPm25)} to the EPA Good range, ${pmText(GOOD_THRESHOLD_PM25)} or less, and stay there.${shortfall}${lead}`
       };
     }
     if (settledBy !== null) {
@@ -1630,7 +1634,7 @@
     return lines.join("\n");
   }
 
-  const SNAPSHOT_TOP_KEYS = ["kind", "schemaVersion", "input", "selectedScenario", "theme"];
+  const SNAPSHOT_TOP_KEYS = ["kind", "schemaVersion", "input", "selectedScenario", "theme", "place"];
   const INPUT_KEYS = [
     "units",
     "room",
@@ -1727,6 +1731,10 @@
       selectedScenario: typeof source.selectedScenario === "string" ? source.selectedScenario : null,
       theme: source.theme === "dark" || source.theme === "light" ? source.theme : null
     };
+    // Only an edited classroom plan needs this; a chosen scenario already fixes the wording.
+    if (!snapshot.selectedScenario && source.place === "classroom") {
+      snapshot.place = source.place;
+    }
     return JSON.stringify(snapshot, null, 2);
   }
 
@@ -1804,6 +1812,9 @@
     if (value.theme !== undefined && value.theme !== null && value.theme !== "light" && value.theme !== "dark") {
       errors.push("theme must be light, dark, or null.");
     }
+    if (value.place !== undefined && value.place !== null && value.place !== "classroom" && value.place !== "room") {
+      errors.push("Snapshot place must be classroom, room, or null.");
+    }
     return errors;
   }
 
@@ -1823,7 +1834,8 @@
       schemaVersion: SCHEMA_VERSION,
       input: normalizeInput(parsed.input),
       selectedScenario: parsed.selectedScenario || null,
-      theme: parsed.theme || null
+      theme: parsed.theme || null,
+      place: parsed.place === "classroom" || parsed.place === "room" ? parsed.place : null
     };
   }
 

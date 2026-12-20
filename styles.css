@@ -364,6 +364,11 @@ h3 {
   line-height: 1.15;
 }
 
+/* A long note wraps beside its title on the narrowest phones instead of being cut off. */
+.chart-note {
+  flex-shrink: 1;
+}
+
 .control-section {
   padding: 1rem 1.1rem;
 }
@@ -771,6 +776,8 @@ h3 {
 .advanced-settings summary {
   cursor: pointer;
   font-weight: 760;
+  /* Keeps each disclosure target 24 px tall on small phones, where the page font drops to 15 px. */
+  line-height: 24px;
 }
 
 .tech-panel {
@@ -942,6 +949,9 @@ h3 {
 }
 
 .chart-wrap svg {
+  /* A chart laid out for a narrow screen sets larger sizes on its own root. */
+  --chart-text-size: 12px;
+  --chart-title-size: 13px;
   display: block;
   width: 100%;
   height: auto;
@@ -960,14 +970,14 @@ h3 {
 .chart-label {
   fill: var(--chart-text);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--chart-text-size);
   font-weight: 650;
 }
 
 .chart-title-text {
   fill: var(--text);
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--chart-title-size);
   font-weight: 780;
 }
 
@@ -1029,7 +1039,7 @@ h3 {
 
 .cost-value {
   fill: var(--text);
-  font-size: 13px;
+  font-size: var(--chart-title-size);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
@@ -1210,6 +1220,35 @@ h3 {
   grid-column: 1 / -1;
 }
 
+/* Beside the results the planner column is at most 420 px wide, so these controls take the whole row
+   and the longest option of each dropdown stays readable. */
+@media (min-width: 981px) {
+  label[for="outdoorMode"],
+  label[for="sourceType"],
+  label[for="customSourceRate"] {
+    grid-column: 1 / -1;
+  }
+
+  .fleet-row-top {
+    grid-template-columns: 5.6rem minmax(0, 1fr) auto;
+    grid-template-areas:
+      "type type type"
+      "count gap remove";
+  }
+
+  .fleet-row-top > .fleet-field:first-child {
+    grid-area: type;
+  }
+
+  .fleet-row-top > .fleet-field:nth-child(2) {
+    grid-area: count;
+  }
+
+  .fleet-row-top > .remove-cleaner {
+    grid-area: remove;
+  }
+}
+
 @media (max-width: 1180px) {
   .kpi-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1329,6 +1368,14 @@ h3 {
 @media (max-width: 430px) {
   body {
     font-size: 15px;
+  }
+
+  /* 16 px stops iPhone Safari from zooming the page when a field is focused. */
+  .field input,
+  .field select,
+  .fleet-row input,
+  .fleet-row select {
+    font-size: 16px;
   }
 
   .header-inner {

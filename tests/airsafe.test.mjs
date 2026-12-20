@@ -970,8 +970,11 @@ test("engine constants expose exact required purifier CADR presets", () => {
 });
 
 // Runs the real src/app.js against a small fake page whose elements come from index.html.
-function bootApp(saved = {}) {
+// chartWidth, when given, is the width the page measures for each chart, as a real browser would.
+function bootApp(saved = {}, { chartWidth = 0 } = {}) {
   let focusedNode = null;
+  const chart = { width: chartWidth };
+  const windowListeners = {};
   class FakeNode {
     constructor(tag = "div") {
       Object.assign(this, { tag, childNodes: [], attributes: {}, dataset: {}, listeners: {}, value: "", text: "", open: false });
@@ -1010,14 +1013,25 @@ function bootApp(saved = {}) {
   const document = {
     getElementById: (id) => nodes[id] || null,
     createElement: (tag) => new FakeNode(tag),
-    createElementNS: (ns, tag) => new FakeNode(tag),
+    createElementNS: (ns, tag) => {
+      const node = new FakeNode(tag);
+      node.getBoundingClientRect = () => ({ width: chart.width });
+      node.styleProps = {};
+      node.style = { setProperty: (key, value) => { node.styleProps[key] = String(value); } };
+      return node;
+    },
     querySelector: () => null,
     documentElement: new FakeNode("html"),
     head: new FakeNode("head"),
     body,
     get activeElement() { return focusedNode || body; }
   };
-  const window = { AirSafeEngine: engine, location: { protocol: "file:" }, addEventListener() {} };
+  const window = {
+    AirSafeEngine: engine,
+    location: { protocol: "file:" },
+    requestAnimationFrame: (task) => task(),
+    addEventListener: (type, handler) => { windowListeners[type] = handler; }
+  };
   vm.runInNewContext(readProjectFile("src/app.js"), { window, document, localStorage, navigator: {}, console });
   const choose = (id) => nodes.scenarioList.listeners.click({
     target: { closest: () => ({ dataset: { scenario: id } }) }
@@ -1025,8 +1039,15 @@ function bootApp(saved = {}) {
   const pressed = () => nodes.scenarioList.childNodes
     .filter((button) => button.attributes["aria-pressed"] === "true")
     .map((button) => button.dataset.scenario);
-  return { nodes, store, choose, pressed, document };
+  const resize = (width) => {
+    chart.width = width;
+    windowListeners.resize();
+  };
+  return { nodes, store, choose, pressed, document, resize };
 }
+
+const chartSvg = (nodes, id) => nodes[id].childNodes[0];
+const chartText = (svg, className) => svg.childNodes.filter((node) => node.tag === "text" && node.attributes.class === className).map((node) => node.textContent);
 
 const runById = (id) => engine.runScenario(id).result;
 
@@ -1221,8 +1242,9 @@ test("recess answer changes at the AQI 50, 100, and 150 band edges", () => {
 test("service worker activation deletes only older airsafe caches", async () => {
   const deleted = [];
   const handlers = {};
+  const currentCache = readProjectFile("sw.js").match(/CACHE_NAME\s*=\s*"([^"]+)"/)[1];
   const caches = {
-    keys: async () => ["airsafe-v1", "airsafe-v2", "airsafe-v3", "foodlink-v1", "other-airsafe-v1"],
+    keys: async () => ["airsafe-v1", "airsafe-v2", "airsafe-v3", "foodlink-v1", "other-airsafe-v1", currentCache],
     delete: async (name) => deleted.push(name)
   };
   const self = { addEventListener: (type, handler) => { handlers[type] = handler; }, clients: { claim: async () => undefined } };
@@ -1230,7 +1252,7 @@ test("service worker activation deletes only older airsafe caches", async () => 
   let pending;
   handlers.activate({ waitUntil: (promise) => { pending = promise; } });
   await pending;
-  assert.deepEqual(deleted, ["airsafe-v1", "airsafe-v2"]);
+  assert.deepEqual(deleted, ["airsafe-v1", "airsafe-v2", "airsafe-v3"]);
 });
 
 test("README names unihacks, links its sources, and labels assumptions", () => {
@@ -1250,4 +1272,221 @@ test("README documents filter override scope and cites the GeoHealth paper preci
   assert.ok(readme.includes("https://agupubs.onlinelibrary.wiley.com/doi/10.1029/2021GH000482"));
   assert.match(readme, /1\.9 for surgical masks \(about 47%\)/);
   assert.match(readme, /AGU press release/);
+});
+
+test("charts are laid out in real pixels below their full width, so no label shrinks under 12 px", () => {
+  const charts = [["decayChart", 760, 380], ["costChart", 680, 260]];
+  for (const chartWidth of [300, 320, 360, 390, 430, 487, 530, 600, 679, 680, 700, 759, 760, 900]) {
+    const { nodes } = bootApp({}, { chartWidth });
+    for (const [id, fullWidth, fullHeight] of charts) {
+      const svg = chartSvg(nodes, id);
+      const [, , boxWidth, boxHeight] = svg.attributes.viewBox.split(" ").map(Number);
+      const fitted = chartWidth < fullWidth;
+      assert.equal(boxWidth, Math.min(chartWidth, fullWidth), `${id} width at ${chartWidth}`);
+      assert.ok(boxHeight > 0 && boxHeight <= fullHeight, `${id} height at ${chartWidth}: ${boxHeight}`);
+      assert.equal(svg.styleProps["--chart-text-size"], fitted ? "13px" : undefined, `${id} text size at ${chartWidth}`);
+      assert.equal(svg.styleProps["--chart-title-size"], fitted ? "14px" : undefined, `${id} title size at ${chartWidth}`);
+      if (!fitted) {
+        assert.deepEqual([boxWidth, boxHeight], [fullWidth, fullHeight], `${id} keeps its full drawing`);
+      }
+      // The stylesheet gives labels 12 px and titles 13 px; a fitted chart raises both by a pixel.
+      const smallestLabel = fitted ? 13 : 12;
+      const sizeOnScreen = smallestLabel * (chartWidth / boxWidth);
+      assert.ok(sizeOnScreen >= 12, `${id} smallest label at ${chartWidth}: ${sizeOnScreen}`);
+    }
+  }
+});
+
+test("time labels thin out only when a narrow chart cannot hold one every 30 minutes", () => {
+  const timeLabels = (nodes) => chartSvg(nodes, "decayChart").childNodes
+    .filter((node) => node.tag === "text" && node.attributes.class === "axis-text" && node.attributes["text-anchor"] === "middle")
+    .map((node) => node.textContent);
+  assert.deepEqual(timeLabels(bootApp({}, { chartWidth: 300 }).nodes), ["0", "30", "60", "90", "120", "150", "180"]);
+  const sixHours = engine.getScenario("school-cr-classroom").input;
+  sixHours.durationMinutes = 360;
+  const saved = { "airsafe-state-v2": engine.exportSnapshot(sixHours, {}) };
+  assert.deepEqual(timeLabels(bootApp(saved, { chartWidth: 320 }).nodes), ["0", "60", "120", "180", "240", "300", "360"]);
+  assert.deepEqual(timeLabels(bootApp(saved).nodes), Array.from({ length: 13 }, (_, index) => String(index * 30)));
+});
+
+test("a callout lifts clear of the threshold label beside it on a narrow chart", () => {
+  const callout = (chartWidth) => {
+    const svg = chartSvg(bootApp({}, { chartWidth }).nodes, "decayChart");
+    const box = svg.childNodes.find((node) => node.attributes.class === "good-label-background");
+    const marker = svg.childNodes.find((node) => node.tag === "circle");
+    const goodLabel = svg.childNodes.find((node) => node.tag === "text" && node.textContent === "Good 9.0");
+    const fitted = chartWidth < 760;
+    const fontSize = fitted ? 13 : 12;
+    return {
+      lift: Number(marker.attributes.cy) - Number(box.attributes.y),
+      boxRight: Number(box.attributes.x) + Number(box.attributes.width),
+      boxBottom: Number(box.attributes.y) + Number(box.attributes.height),
+      labelLeft: chartWidth - (fitted ? 20 : 26) - 4 - ("Good 9.0".length * fontSize * 0.55),
+      labelTop: Number(goodLabel.attributes.y) - fontSize * 0.8
+    };
+  };
+  const wide = callout(900);
+  const narrow = callout(300);
+  // The full drawing has room beside the label, so the callout keeps its usual place above the marker.
+  assert.ok(wide.boxRight < wide.labelLeft, `box right ${wide.boxRight}, label left ${wide.labelLeft}`);
+  assert.equal(wide.lift, 32);
+  // A phone chart is too narrow for that, so the callout is lifted above the label instead.
+  assert.ok(narrow.boxRight > narrow.labelLeft, `box right ${narrow.boxRight}, label left ${narrow.labelLeft}`);
+  assert.ok(narrow.lift > 32, `lift ${narrow.lift}`);
+  assert.ok(narrow.boxBottom <= narrow.labelTop, `box bottom ${narrow.boxBottom}, label top ${narrow.labelTop}`);
+});
+
+test("the note that a room does not stay Good sits clear of the threshold label beside it", () => {
+  const input = { ...engine.defaultInput(), cleaners: [], outdoorAqi: 138, initialIndoorPm25: null };
+  const saved = { "airsafe-state-v2": engine.exportSnapshot(input, {}) };
+  for (const chartWidth of [300, 390, 900]) {
+    const svg = chartSvg(bootApp(saved, { chartWidth }).nodes, "decayChart");
+    const note = svg.childNodes.find((node) => node.tag === "text" && node.textContent.startsWith("Does not stay Good"));
+    const usg = svg.childNodes.find((node) => node.tag === "text" && node.textContent === "USG 55.4");
+    const fontSize = chartWidth < 760 ? 13 : 12;
+    assert.ok(note && usg, String(chartWidth));
+    const noteTop = Number(note.attributes.y) - fontSize * 0.8;
+    const noteBottom = Number(note.attributes.y) + fontSize * 0.25;
+    const labelTop = Number(usg.attributes.y) - fontSize * 0.8;
+    const labelBottom = Number(usg.attributes.y) + fontSize * 0.25;
+    assert.ok(noteTop >= labelBottom || noteBottom <= labelTop, `note ${noteTop} to ${noteBottom} against label ${labelTop} to ${labelBottom} at ${chartWidth}`);
+  }
+});
+
+test("a cost chart laid out for a narrow screen leaves out the title its panel heading repeats", () => {
+  const narrow = bootApp({}, { chartWidth: 390 });
+  const wide = bootApp();
+  const titles = (nodes) => chartText(chartSvg(nodes, "costChart"), "chart-title-text");
+  assert.deepEqual(titles(narrow.nodes), []);
+  assert.deepEqual(titles(wide.nodes), ["Five year total ownership cost per 100 CFM, 7 h/day"]);
+  const drawn = chartSvg(narrow.nodes, "costChart").textContent;
+  for (const text of ["Medium HEPA", "Classroom HEPA", "DIY CR box", "$236.38", "$241.50", "$124.25"]) {
+    assert.ok(drawn.includes(text), text);
+  }
+});
+
+test("resizing the window lays both charts out again for the new width", () => {
+  const app = bootApp();
+  assert.equal(chartSvg(app.nodes, "decayChart").attributes.viewBox, "0 0 760 380");
+  assert.equal(chartSvg(app.nodes, "costChart").attributes.viewBox, "0 0 680 260");
+  app.resize(390);
+  assert.equal(chartSvg(app.nodes, "decayChart").attributes.viewBox, "0 0 390 280");
+  assert.equal(chartSvg(app.nodes, "costChart").attributes.viewBox, "0 0 390 234");
+  assert.equal(chartSvg(app.nodes, "decayChart").styleProps["--chart-text-size"], "13px");
+  app.resize(1200);
+  assert.equal(chartSvg(app.nodes, "decayChart").attributes.viewBox, "0 0 760 380");
+});
+
+test("a spike chosen from a plan with no source runs for 30 minutes and changes the forecast", () => {
+  const { nodes, store } = bootApp();
+  const sourceBands = () => chartSvg(nodes, "decayChart").childNodes.filter((node) => node.attributes.class === "source-band").length;
+  assert.equal(nodes.sourceDuration.value, "0");
+  assert.equal(sourceBands(), 0);
+  const answerBefore = nodes.roomAnswer.textContent;
+  nodes.sourceType.value = "gas_stove";
+  nodes.sourceType.listeners.change();
+  assert.equal(nodes.sourceDuration.value, "30");
+  assert.deepEqual(JSON.parse(store.get("airsafe-state-v2")).input.indoorSource, { type: "gas_stove", rateUgPerHour: 12000, startMinute: 0, durationMinutes: 30, continuous: false });
+  assert.equal(sourceBands(), 1);
+  const expected = engine.plainAnswers(engine.simulateRoom({
+    ...engine.defaultInput(),
+    indoorSource: { type: "gas_stove", startMinute: 0, durationMinutes: 30, continuous: false }
+  }), "classroom").room;
+  assert.notEqual(expected.answer, answerBefore);
+  assert.equal(nodes.roomAnswer.textContent, expected.answer);
+  assert.equal(nodes.roomAnswerDetail.textContent, expected.detail);
+});
+
+test("a duration typed for a spike is kept when the source type changes", () => {
+  const { nodes } = bootApp();
+  nodes.sourceDuration.value = "45";
+  nodes.sourceDuration.listeners.input();
+  nodes.sourceType.value = "gas_stove";
+  nodes.sourceType.listeners.change();
+  assert.equal(nodes.sourceDuration.value, "45");
+  // The default is only for a plan that had no source, so a zero typed for one spike stays for the next.
+  nodes.sourceDuration.value = "0";
+  nodes.sourceDuration.listeners.input();
+  nodes.sourceType.value = "candle";
+  nodes.sourceType.listeners.change();
+  assert.equal(nodes.sourceDuration.value, "0");
+});
+
+test("a Yes answer below the clean-room target says so, and a plan that meets it says nothing extra", () => {
+  const shortfall = /This plan cleans this classroom's air 4\.17 times per hour, below the clean-room target of 5 or more\./;
+  const classroom = engine.getScenario("school-cr-classroom").input;
+  const oneBox = { ...classroom, cleaners: [{ type: "corsi_rosenthal", count: 1, speed: "medium" }] };
+  const answer = (input) => engine.plainAnswers(engine.simulateRoom(input), "classroom").room;
+
+  const settled = answer(oneBox);
+  assert.equal(settled.answer, "Yes, after about 42 minutes.");
+  assert.match(settled.detail, shortfall);
+  assert.ok(settled.detail.indexOf("below the clean-room target") < settled.detail.indexOf("Start the purifiers"));
+
+  const goodFromTheStart = answer({ ...oneBox, initialIndoorPm25: 5 });
+  assert.equal(goodFromTheStart.answer, "Yes.");
+  assert.match(goodFromTheStart.detail, shortfall);
+
+  const cookingLater = answer({ ...oneBox, indoorSource: { type: "gas_stove", startMinute: 60, durationMinutes: 30, continuous: false } });
+  assert.match(cookingLater.answer, /^Yes, after about \d+ minutes\.$/);
+  assert.match(cookingLater.detail, /climb back to [\d.]+ µg\/m³ at minute \d+\./);
+  assert.match(cookingLater.detail, shortfall);
+
+  const met = answer(classroom);
+  assert.equal(met.answer, "Yes, after about 18 minutes.");
+  assert.doesNotMatch(met.detail, /clean-room target/);
+  const noPurifier = answer({ ...classroom, cleaners: [], outdoorAqi: 20, initialIndoorPm25: null });
+  assert.match(noPurifier.answer, /^Yes/);
+  assert.match(noPurifier.detail, /cleans this classroom's air 0 times per hour, below the clean-room target of 5 or more\./);
+
+  const { nodes } = bootApp();
+  nodes.fleetList.listeners.input({ target: { dataset: { field: "count", index: "0" }, value: "1" } });
+  assert.equal(nodes.roomAnswer.textContent, "Yes, after about 42 minutes.");
+  assert.match(nodes.roomAnswerDetail.textContent, shortfall);
+});
+
+test("a snapshot records an edited classroom plan's wording, and restore rejects any other value", () => {
+  const input = engine.defaultInput();
+  const edited = JSON.parse(engine.exportSnapshot(input, { selectedScenario: null, theme: null, place: "classroom" }));
+  assert.equal(edited.place, "classroom");
+  assert.equal(engine.restoreSnapshot(JSON.stringify(edited)).place, "classroom");
+  for (const options of [{ selectedScenario: "school-cr-classroom", place: "classroom" }, { selectedScenario: null, place: "room" }, { selectedScenario: null }, {}]) {
+    assert.equal("place" in JSON.parse(engine.exportSnapshot(input, options)), false, JSON.stringify(options));
+  }
+  assert.equal(engine.restoreSnapshot(engine.exportSnapshot(input, {})).place, null);
+  const explicitNull = JSON.parse(engine.exportSnapshot(input, {}));
+  explicitNull.place = null;
+  assert.equal(engine.restoreSnapshot(JSON.stringify(explicitNull)).place, null);
+  const invalid = JSON.parse(engine.exportSnapshot(input, {}));
+  invalid.place = "gym";
+  assert.deepEqual(engine.validateSnapshot(invalid), ["Snapshot place must be classroom, room, or null."]);
+  assert.throws(() => engine.restoreSnapshot(JSON.stringify(invalid)), /place must be classroom, room, or null/);
+});
+
+test("an edited classroom plan keeps its wording after a reload, and other plans still say room", () => {
+  const reload = (app) => bootApp(Object.fromEntries(app.store));
+  const first = bootApp();
+  first.nodes.roomLength.value = "25";
+  first.nodes.roomLength.listeners.input();
+  const saved = JSON.parse(first.store.get("airsafe-state-v2"));
+  assert.equal(saved.selectedScenario, null);
+  assert.equal(saved.place, "classroom");
+  const reloaded = reload(first);
+  assert.equal(reloaded.nodes.roomQuestion.textContent, "Is this classroom OK?");
+  assert.equal(reloaded.nodes.recessQuestion.textContent, "Is outdoor recess OK?");
+  assert.deepEqual(reloaded.pressed(), []);
+  assert.equal(reloaded.nodes.roomLength.value, "25");
+  assert.equal(engine.plainAnswers(engine.simulateRoom(engine.restoreSnapshot(first.store.get("airsafe-state-v2")).input), "classroom").room.detail,
+    reloaded.nodes.roomAnswerDetail.textContent);
+
+  const other = bootApp();
+  other.choose("wildfire-bedroom-hepa");
+  other.nodes.roomLength.value = "14";
+  other.nodes.roomLength.listeners.input();
+  assert.equal("place" in JSON.parse(other.store.get("airsafe-state-v2")), false);
+  assert.equal(reload(other).nodes.roomQuestion.textContent, "Is this room OK?");
+
+  const chosen = JSON.parse(engine.exportSnapshot(engine.getScenario("wildfire-bedroom-hepa").input, { selectedScenario: "wildfire-bedroom-hepa" }));
+  chosen.place = "classroom";
+  assert.equal(bootApp({ "airsafe-state-v2": JSON.stringify(chosen) }).nodes.roomQuestion.textContent, "Is this room OK?");
 });
