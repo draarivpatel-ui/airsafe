@@ -1408,7 +1408,8 @@ h3 {
   }
 
   :root,
-  [data-theme="dark"] {
+  html[data-theme="dark"] {
+    color-scheme: light;
     --bg: #ffffff;
     --surface: #ffffff;
     --surface-2: #ffffff;
@@ -1419,8 +1420,15 @@ h3 {
     --shadow-small: none;
   }
 
-  body {
+  html,
+  html[data-theme="dark"],
+  body,
+  html[data-theme="dark"] body {
     background: #ffffff !important;
+  }
+
+  body,
+  html[data-theme="dark"] body {
     color: #111111;
     font-size: 11pt;
   }
@@ -1447,11 +1455,37 @@ h3 {
     margin-bottom: 0.2in;
   }
 
-  .print-card pre {
-    white-space: pre-wrap;
-    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    font-size: 10.5pt;
-    line-height: 1.45;
+  .print-section {
+    margin-top: 0.13in;
+  }
+
+  .print-section:first-of-type {
+    margin-top: 0;
+  }
+
+  .print-section h3 {
+    font-size: 11.5pt;
+    margin: 0 0 0.045in;
+  }
+
+  .print-card ul {
     margin: 0;
+    padding-left: 0.22in;
+    font-size: 9.8pt;
+    line-height: 1.34;
+  }
+
+  .print-card li {
+    margin: 0.022in 0;
+    padding-left: 0.02in;
+  }
+
+  .print-answer-list strong {
+    font-weight: 750;
+  }
+
+  .print-error {
+    margin: 0;
+    font-size: 10.5pt;
   }
 }

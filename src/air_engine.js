@@ -452,6 +452,9 @@
     let replacementFilterCost;
     let filterIntervalMonths;
     let speed = "medium";
+    const presetFilterInterval = source.filterIntervalMonths === undefined
+      ? preset.filterIntervalMonths
+      : asNumber(source.filterIntervalMonths);
     if (type === "custom") {
       cfm = finiteNumber(asNumber(source.cfm)) ? asNumber(source.cfm) : m3hToCfm(asNumber(source.m3h));
       watts = asNumber(source.watts);
@@ -467,14 +470,14 @@
       watts = speed === "high" ? preset.wattsHigh : preset.wattsMedium;
       upfrontCost = preset.upfrontCost;
       replacementFilterCost = preset.replacementFilterCost;
-      filterIntervalMonths = preset.filterIntervalMonths;
+      filterIntervalMonths = presetFilterInterval;
     } else {
       speed = "standard";
       cfm = preset.cfm;
       watts = preset.watts;
       upfrontCost = preset.upfrontCost;
       replacementFilterCost = preset.replacementFilterCost;
-      filterIntervalMonths = preset.filterIntervalMonths;
+      filterIntervalMonths = presetFilterInterval;
     }
     const values = { cfm, watts, upfrontCost, replacementFilterCost, filterIntervalMonths };
     for (const [key, value] of Object.entries(values)) {
@@ -1278,6 +1281,9 @@
     const hoursPerDay = finiteNumber(asNumber(source.hoursPerDay)) ? asNumber(source.hoursPerDay) : 12;
     const electricityRatePerKwh = finiteNumber(asNumber(source.electricityRatePerKwh)) ? asNumber(source.electricityRatePerKwh) : 0.16;
     return {
+      years: 5,
+      hoursPerDay,
+      electricityRatePerKwh,
       family: economicsPair("commercial_medium", hoursPerDay, electricityRatePerKwh),
       school: economicsPair("commercial_classroom", hoursPerDay, electricityRatePerKwh)
     };
@@ -1473,6 +1479,59 @@
     return csvRows(rows);
   }
 
+  function exportCostComparisonCsv(comparison) {
+    if (!comparison || !comparison.family || !comparison.school) {
+      throw new Error("A commercial and DIY cost comparison is required for CSV export.");
+    }
+    const rows = [[
+      "purifier",
+      "comparison_role",
+      "count",
+      "speed",
+      "unit_cadr_cfm",
+      "total_cadr_cfm",
+      "upfront_cost_usd",
+      "replacement_filter_count_5y",
+      "replacement_filter_cost_usd",
+      "electricity_kwh",
+      "electricity_cost_usd",
+      "total_cost_usd",
+      "cost_per_100_cfm_usd",
+      "years",
+      "hours_per_day",
+      "electricity_rate_usd_per_kwh"
+    ]];
+    const entries = [
+      ["medium_commercial_hepa", comparison.family.commercial],
+      ["classroom_commercial_hepa", comparison.school.commercial],
+      ["diy_corsi_rosenthal_box", comparison.family.diy]
+    ];
+    for (const [role, entry] of entries) {
+      if (!entry) {
+        throw new Error("The cost comparison is incomplete.");
+      }
+      rows.push([
+        entry.label,
+        role,
+        entry.count,
+        entry.speed,
+        roundTo(entry.cfmPerUnit, 3),
+        roundTo(entry.totalCadrCfm, 3),
+        roundTo(entry.upfrontCost, 2),
+        entry.replacementFilterCount,
+        roundTo(entry.replacementFilterCost, 2),
+        roundTo(entry.electricityKwh, 2),
+        roundTo(entry.electricityCost, 2),
+        roundTo(entry.totalCost, 2),
+        roundTo(entry.costPer100Cfm, 2),
+        comparison.years,
+        roundTo(comparison.hoursPerDay, 3),
+        roundTo(comparison.electricityRatePerKwh, 4)
+      ]);
+    }
+    return csvRows(rows);
+  }
+
   function formatMinutes(minutes) {
     if (minutes === null) {
       return "not within the simulated window";
@@ -1483,53 +1542,90 @@
     return `${roundTo(minutes, 1)} minutes`;
   }
 
-  function exportMarkdownBrief(result, place) {
+  function printBriefContent(result, place) {
     if (!result || !result.room || !result.fleet) {
-      throw new Error("A simulation result is required for a Markdown brief.");
+      throw new Error("A simulation result is required for an action brief.");
     }
     const answers = plainAnswers(result, place);
+    const immediateActions = [];
+    if (result.fleet.meetsCleanRoomTarget) {
+      immediateActions.push("Keep the purifiers running in the occupied clean room and keep doors and windows closed.");
+    } else {
+      immediateActions.push("Add clean-air delivery or shrink the clean-room volume until the room reaches at least 5 equivalent clean-air changes per hour.");
+    }
+    if (result.steadyState.pm25 > GOOD_THRESHOLD_PM25) {
+      immediateActions.push("Because the modeled steady state remains above the Good threshold, reduce infiltration, add filtration, or choose a smaller room.");
+    } else {
+      immediateActions.push("The modeled steady state reaches the Good threshold when the cleaner fleet runs continuously.");
+    }
+    immediateActions.push("Sensitive people should follow local public-health guidance and use a well-fitted respirator for necessary outdoor trips.");
+    immediateActions.push("This planning model is educational and does not replace medical advice or a professional building assessment.");
+    return {
+      quickAnswers: [
+        {
+          question: `Is this ${answers.place} OK?`,
+          answer: answers.room.answer,
+          detail: answers.room.detail
+        },
+        {
+          question: "How many Corsi-Rosenthal boxes?",
+          answer: answers.boxes.answer,
+          detail: answers.boxes.detail
+        },
+        {
+          question: `Is outdoor ${answers.place === "classroom" ? "recess" : "play"} OK?`,
+          answer: answers.recess.answer,
+          detail: answers.recess.detail
+        }
+      ],
+      sections: [
+        {
+          title: "Room and outdoor air",
+          items: [
+            `Outdoor PM2.5: ${roundTo(result.outdoor.pm25, 1)} µg/m³, AQI ${result.outdoor.aqi} (${result.outdoor.category}).`,
+            `Room volume: ${roundTo(result.room.volumeFt3, 1)} ft³ (${roundTo(result.room.volumeM3, 2)} m³).`,
+            `Infiltration: ${roundTo(result.infiltration.ach, 2)} air changes per hour with penetration factor ${roundTo(result.infiltration.penetrationFactor, 2)}.`
+          ]
+        },
+        {
+          title: "Filtration result",
+          items: [
+            `Total clean-air delivery rate: ${roundTo(result.fleet.totalCadrCfm, 0)} CFM (${roundTo(result.fleet.totalCadrM3h, 1)} m³/h).`,
+            `Equivalent clean-air changes: ${roundTo(result.fleet.equivalentAirChangesPerHour, 2)} per hour.`,
+            `Clean-room target of 5 or more: ${result.fleet.meetsCleanRoomTarget ? "met" : "not met"}.`,
+            `Indoor steady state: ${roundTo(result.steadyState.pm25, 1)} µg/m³, AQI ${result.steadyState.aqi}.`,
+            `Highest indoor PM2.5: ${roundTo(result.peak.pm25, 1)} µg/m³ at minute ${roundTo(result.peak.minute, 1)}.`,
+            `First reaches Good, at or below 9.0 µg/m³: ${formatMinutes(result.times.goodMinutes)}.`,
+            `Stays Good after: ${formatMinutes(result.times.sustainedGoodMinutes)}.`,
+            `First reaches Moderate, at or below 35.4 µg/m³: ${formatMinutes(result.times.moderateMinutes)}.`,
+            `Reduction versus no filtration at ${result.end.minute} minutes: ${roundTo(result.percentReductionAtEnd, 1)}%.`
+          ]
+        },
+        {
+          title: "Immediate actions",
+          items: immediateActions
+        }
+      ]
+    };
+  }
+
+  function exportMarkdownBrief(result, place) {
+    const content = printBriefContent(result, place);
     const lines = [
       "# AirSafe clean-room action brief",
       "",
       "## Quick answers",
-      "",
-      `- Is this ${answers.place} OK? ${answers.room.answer} ${answers.room.detail}`,
-      `- How many Corsi-Rosenthal boxes? ${answers.boxes.answer} ${answers.boxes.detail}`,
-      `- Is outdoor ${answers.place === "classroom" ? "recess" : "play"} OK? ${answers.recess.answer} ${answers.recess.detail}`,
-      "",
-      "## Room and outdoor air",
-      "",
-      `- Outdoor PM2.5: ${roundTo(result.outdoor.pm25, 1)} µg/m³, AQI ${result.outdoor.aqi} (${result.outdoor.category}).`,
-      `- Room volume: ${roundTo(result.room.volumeFt3, 1)} ft³ (${roundTo(result.room.volumeM3, 2)} m³).`,
-      `- Infiltration: ${roundTo(result.infiltration.ach, 2)} air changes per hour with penetration factor ${roundTo(result.infiltration.penetrationFactor, 2)}.`,
-      "",
-      "## Filtration result",
-      "",
-      `- Total clean-air delivery rate: ${roundTo(result.fleet.totalCadrCfm, 0)} CFM (${roundTo(result.fleet.totalCadrM3h, 1)} m³/h).`,
-      `- Equivalent clean-air changes: ${roundTo(result.fleet.equivalentAirChangesPerHour, 2)} per hour.`,
-      `- Clean-room target of 5 or more: ${result.fleet.meetsCleanRoomTarget ? "met" : "not met"}.`,
-      `- Indoor steady state: ${roundTo(result.steadyState.pm25, 1)} µg/m³, AQI ${result.steadyState.aqi}.`,
-      `- Highest indoor PM2.5: ${roundTo(result.peak.pm25, 1)} µg/m³ at minute ${roundTo(result.peak.minute, 1)}.`,
-      `- First reaches Good, at or below 9.0 µg/m³: ${formatMinutes(result.times.goodMinutes)}.`,
-      `- Stays Good after: ${formatMinutes(result.times.sustainedGoodMinutes)}.`,
-      `- First reaches Moderate, at or below 35.4 µg/m³: ${formatMinutes(result.times.moderateMinutes)}.`,
-      `- Reduction versus no filtration at ${result.end.minute} minutes: ${roundTo(result.percentReductionAtEnd, 1)}%.`,
-      "",
-      "## Immediate actions",
       ""
     ];
-    if (result.fleet.meetsCleanRoomTarget) {
-      lines.push("- Keep the purifiers running in the occupied clean room and keep doors and windows closed.");
-    } else {
-      lines.push("- Add clean-air delivery or shrink the clean-room volume until the room reaches at least 5 equivalent clean-air changes per hour.");
+    for (const item of content.quickAnswers) {
+      lines.push(`- ${item.question} ${item.answer} ${item.detail}`);
     }
-    if (result.steadyState.pm25 > GOOD_THRESHOLD_PM25) {
-      lines.push("- Because the modeled steady state remains above the Good threshold, reduce infiltration, add filtration, or choose a smaller room.");
-    } else {
-      lines.push("- The modeled steady state reaches the Good threshold when the cleaner fleet runs continuously.");
+    for (const section of content.sections) {
+      lines.push("", `## ${section.title}`, "");
+      for (const item of section.items) {
+        lines.push(`- ${item}`);
+      }
     }
-    lines.push("- Sensitive people should follow local public-health guidance and use a well-fitted respirator for necessary outdoor trips.");
-    lines.push("- This planning model is educational and does not replace medical advice or a professional building assessment.");
     lines.push("");
     return lines.join("\n");
   }
@@ -1575,6 +1671,11 @@
       item.upfrontCost = cleaner.upfrontCost;
       item.replacementFilterCost = cleaner.replacementFilterCost;
       item.filterIntervalMonths = cleaner.filterIntervalMonths;
+    } else {
+      const preset = CLEANER_PRESETS[cleaner.type];
+      if (preset && finiteNumber(cleaner.filterIntervalMonths) && cleaner.filterIntervalMonths !== preset.filterIntervalMonths) {
+        item.filterIntervalMonths = cleaner.filterIntervalMonths;
+      }
     }
     return item;
   }
@@ -1768,6 +1869,8 @@
     csvEscape,
     exportTimeSeriesCsv,
     exportEconomicsCsv,
+    exportCostComparisonCsv,
+    printBriefContent,
     exportMarkdownBrief,
     exportSnapshot,
     validateSnapshot,

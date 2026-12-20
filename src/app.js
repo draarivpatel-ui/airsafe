@@ -100,7 +100,6 @@
   // "classroom" while the plan came from the classroom scenario, including edits to it.
   let place = "classroom";
   let currentResult = null;
-  let currentEconomics = null;
   let currentComparison = null;
 
   function clone(value) {
@@ -197,7 +196,7 @@
 
   function markManualEdit() {
     state.activeScenario = null;
-    renderScenarioButtons();
+    syncScenarioButtonStates();
   }
 
   function updateInvalidFields(errors) {
@@ -501,6 +500,15 @@
     }
   }
 
+  function syncScenarioButtonStates() {
+    for (const button of Array.from(elements.scenarioList.childNodes || [])) {
+      if (!button.dataset || button.dataset.scenario === undefined) {
+        continue;
+      }
+      button.setAttribute("aria-pressed", state.activeScenario === button.dataset.scenario ? "true" : "false");
+    }
+  }
+
   function renderScenarioButtons() {
     clearNode(elements.scenarioList);
     for (const scenario of engine.getStarterScenarios()) {
@@ -716,7 +724,7 @@
     place = placeForScenario(id);
     syncControls();
     renderFleetControls();
-    renderScenarioButtons();
+    syncScenarioButtonStates();
     updateModel();
     setMessage(`Loaded ${scenario.title}.`, "success");
   }
@@ -744,6 +752,41 @@
     elements.recessAnswer.textContent = answers.recess.answer;
     elements.recessAnswerDetail.textContent = answers.recess.detail;
     elements.recessAnswerRow.dataset.level = answers.recess.level;
+  }
+
+  function appendPrintSection(title, items) {
+    const section = makeElement("section", "print-section");
+    section.appendChild(makeElement("h3", null, title));
+    const list = makeElement("ul", "print-list");
+    for (const itemText of items) {
+      list.appendChild(makeElement("li", null, itemText));
+    }
+    section.appendChild(list);
+    elements.printBrief.appendChild(section);
+  }
+
+  function renderPrintBrief(result) {
+    clearNode(elements.printBrief);
+    const content = engine.printBriefContent(result, place);
+    const quick = makeElement("section", "print-section");
+    quick.appendChild(makeElement("h3", null, "Quick answers"));
+    const answers = makeElement("ul", "print-answer-list");
+    for (const row of content.quickAnswers) {
+      const item = document.createElement("li");
+      item.appendChild(makeElement("strong", null, row.question));
+      item.appendChild(makeElement("span", null, ` ${row.answer} ${row.detail}`));
+      answers.appendChild(item);
+    }
+    quick.appendChild(answers);
+    elements.printBrief.appendChild(quick);
+    for (const section of content.sections) {
+      appendPrintSection(section.title, section.items);
+    }
+  }
+
+  function renderPrintError(message) {
+    clearNode(elements.printBrief);
+    elements.printBrief.appendChild(makeElement("p", "print-error", message));
   }
 
   function renderSummary(result) {
@@ -780,7 +823,7 @@
     elements.reductionKpi.textContent = `${formatNumber(result.percentReductionAtEnd, 1)}%`;
     elements.reductionKpiSub.textContent = `model estimate after ${windowText}`;
     elements.healthGuidanceText.textContent = `${result.outdoor.category} outdoor guidance: ${result.outdoor.healthGuidance} Sensitive-group note: ${result.outdoor.sensitiveGuidance}`;
-    elements.printBrief.textContent = engine.exportMarkdownBrief(result, place);
+    renderPrintBrief(result);
   }
 
   function pm25Token(pm25) {
@@ -1020,7 +1063,6 @@
 
   function renderInputError(message) {
     currentResult = null;
-    currentEconomics = null;
     currentComparison = null;
     elements.resultNarrative.textContent = "The forecast is paused until every planner input is valid.";
     elements.steadyAqi.textContent = "-";
@@ -1060,7 +1102,7 @@
     elements.savingsGrid.appendChild(errorNote("Savings paused", "Fix the planner inputs to compare five-year costs."));
     clearNode(elements.maskGrid);
     elements.maskGrid.appendChild(errorNote("Mask estimate paused", "Fix the planner inputs to estimate effective inhaled PM2.5."));
-    elements.printBrief.textContent = "Fix the planner inputs before printing an action brief.";
+    renderPrintError("Fix the planner inputs before printing an action brief.");
   }
 
   function renderAll() {
@@ -1086,12 +1128,6 @@
         return;
       }
       currentResult = engine.simulateRoom(state.input);
-      currentEconomics = engine.analyzeEconomics({
-        cleaners: state.input.cleaners,
-        hoursPerDay: state.input.hoursPerDay,
-        electricityRatePerKwh: state.input.electricityRatePerKwh,
-        years: 5
-      });
       currentComparison = engine.compareCorsiRosenthalVsCommercial({
         hoursPerDay: state.input.hoursPerDay,
         electricityRatePerKwh: state.input.electricityRatePerKwh
@@ -1141,7 +1177,7 @@
       if (!requireResult()) {
         return;
       }
-      downloadBlob("airsafe-cost-comparison.csv", "text/csv;charset=utf-8", engine.exportEconomicsCsv(currentEconomics));
+      downloadBlob("airsafe-cost-comparison.csv", "text/csv;charset=utf-8", engine.exportCostComparisonCsv(currentComparison));
       setMessage("Cost CSV downloaded.", "success");
     });
     elements.copyMarkdownButton.addEventListener("click", async () => {
@@ -1185,7 +1221,7 @@
           applyTheme(state.theme);
           syncControls();
           renderFleetControls();
-          renderScenarioButtons();
+          syncScenarioButtonStates();
           updateModel();
           setMessage("JSON backup restored.", "success");
         } catch (error) {
@@ -1236,12 +1272,12 @@
         setMessage("Fix the input problem before printing.", "error");
         return;
       }
-      elements.printBrief.textContent = engine.exportMarkdownBrief(currentResult, place);
+      renderPrintBrief(currentResult);
       window.print();
     });
     window.addEventListener("beforeprint", () => {
       if (currentResult) {
-        elements.printBrief.textContent = engine.exportMarkdownBrief(currentResult, place);
+        renderPrintBrief(currentResult);
       }
     });
   }

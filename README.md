@@ -15,7 +15,7 @@ It runs as plain HTML, CSS, and JavaScript with zero npm dependencies, zero exte
 - Compares five-year commercial HEPA and Corsi-Rosenthal ownership costs per 100 CFM, including replacement filters and electricity.
 - Includes a step-by-step Corsi-Rosenthal box shopping, assembly, cardboard shroud, and fan-safety checklist.
 - Estimates effective inhaled PM2.5 and equivalent AQI for no mask, cloth, surgical, well-fitted KN95, and fit-tested N95 masks.
-- Exports a CSV time series, CSV cost comparison, Markdown action brief, and strictly validated JSON backup.
+- Exports a CSV time series, CSV commercial-versus-DIY cost comparison, Markdown action brief, and strictly validated JSON backup.
 
 ## Opening the app
 
@@ -82,7 +82,7 @@ The commercial presets are planning examples, not endorsements:
 - DIY Corsi-Rosenthal box: about 450 CFM on medium or 600 CFM on high, about `$65` upfront, `$40` filter set each 6 months.
 - Single-filter MERV-13 box fan: 180 CFM, 55 W, `$30` upfront, `$15` filter each 6 months.
 
-Electricity, runtime, filter interval, and custom purifier assumptions can be changed in the interface or the JSON backup.
+Electricity and runtime can be changed in the interface or the JSON backup. Custom purifier assumptions can be changed in the interface. The JSON backup also accepts a validated `filterIntervalMonths` override on any purifier row; built-in purifiers use their preset intervals when that field is omitted.
 
 ## Sources and assumptions
 
@@ -94,7 +94,7 @@ Electricity, runtime, filter interval, and custom purifier assumptions can be ch
 | 450 and 600 CFM box presets | Planning assumptions, higher than the EPA result. A [UC Davis case study](https://energy.ucdavis.edu/wp-content/uploads/Case-Study_DIY-Portable-Air-Cleaners-083121.pdf) estimated only 165 to 239 for its four-filter build, which it calls conservative. Results depend on the fan, filters, and speed. |
 | 180 CFM single-filter fan preset | Planning assumption. The same EPA tests measured 111 with one 1 inch filter, 156 with a shroud, and 248 with a 4 inch filter and shroud. |
 | Commercial HEPA CADR, watts, and all prices | Planning assumptions, not measurements of a product. Use the CADR printed on the unit's label. |
-| Cloth 25%, surgical 55%, N95 95% | Planning assumptions rounded from the Kodros et al. smoke study as reported by the [American Geophysical Union](https://news.agu.org/press-release/study-shows-n95-respirators-could-offer-robust-protection-from-wildfire-smoke/): exposure cut by a factor of 1.4 for cotton (about 29%), 1.9 for surgical masks (about 47%), 2.2 for synthetic masks (about 55%), and 16 for N95 (about 94%). Surgical 55% in the preset is an AirSafe planning assumption (matching the synthetic-mask factor) and overstates a loose surgical mask when leaks occur. |
+| Cloth 25%, surgical 55%, N95 95% | Planning assumptions rounded from Table 2 of the [Kodros et al. GeoHealth paper](https://agupubs.onlinelibrary.wiley.com/doi/10.1029/2021GH000482), with the [AGU press release](https://news.agu.org/press-release/study-shows-n95-respirators-could-offer-robust-protection-from-wildfire-smoke/) as a plain-language summary. For wildfire smoke the paper reports protection factors of 1.4 for natural-fiber masks (about 29% exposure reduction), 1.9 for surgical masks (about 47%), 2.2 for synthetic masks (about 55%), and 16.2 for N95 respirators (about 94%). Surgical 55% in the preset is an AirSafe planning assumption (matching the synthetic-mask factor) and overstates a loose surgical mask when leaks occur. |
 | KN95 85% | Assumption. No smoke test of KN95 masks was found. |
 | Gas stove, 12,000 µg per hour | Assumption within the range in [Lawrence Berkeley National Laboratory's review](https://www.osti.gov/servlets/purl/1172959), whose gas range and oven tests have a geometric mean of 1,700 and an arithmetic mean of 38,000 µg per hour. Real cooking varies widely. |
 | Candle 2,500 and incense 9,000 µg per hour | Assumptions. The same review supports only the order: cooking highest, then incense, then candles. |

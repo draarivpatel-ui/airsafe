@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync } from "node:fs";
 import vm from "node:vm";
+import { createHash } from "node:crypto";
 
 const require = createRequire(import.meta.url);
 const enginePath = fileURLToPath(new URL("../src/air_engine.js", import.meta.url));
@@ -720,6 +721,24 @@ test("cost CSV includes all economics fields and escaped labels", () => {
   assert.match(lines[2], /DIY Corsi-Rosenthal box/);
 });
 
+test("commercial-versus-DIY cost CSV exports the visible comparison rows", () => {
+  const comparison = engine.compareCorsiRosenthalVsCommercial({ hoursPerDay: 12, electricityRatePerKwh: 0.16 });
+  const csv = engine.exportCostComparisonCsv(comparison);
+  const lines = csv.trimEnd().split("\n");
+  assert.equal(lines.length, 4);
+  assert.equal(lines[0], "purifier,comparison_role,count,speed,unit_cadr_cfm,total_cadr_cfm,upfront_cost_usd,replacement_filter_count_5y,replacement_filter_cost_usd,electricity_kwh,electricity_cost_usd,total_cost_usd,cost_per_100_cfm_usd,years,hours_per_day,electricity_rate_usd_per_kwh");
+  assert.match(lines[1], /^"Commercial HEPA, medium living room",medium_commercial_hepa,1,standard,240,240,220,4,240,1314,210\.24,670\.24,279\.27,5,12,0\.16$/);
+  assert.match(lines[2], /^"Commercial HEPA, school classroom",classroom_commercial_hepa,1,standard,450,450,450,4,440,2409,385\.44,1275\.44,283\.43,5,12,0\.16$/);
+  assert.match(lines[3], /^DIY Corsi-Rosenthal box,diy_corsi_rosenthal_box,1,medium,450,450,65,9,360,1642\.5,262\.8,687\.8,152\.84,5,12,0\.16$/);
+});
+
+test("cost export button uses the commercial and DIY comparison, not fleet-only economics", () => {
+  const app = readProjectFile("src/app.js");
+  assert.match(app, /exportCostComparisonCsv\(currentComparison\)/);
+  assert.doesNotMatch(app, /exportEconomicsCsv\(currentEconomics\)/);
+  assert.match(readProjectFile("README.md"), /CSV commercial-versus-DIY cost comparison/);
+});
+
 test("Markdown brief includes thresholds, eACH, target status, and safety limitation", () => {
   const result = simulate({ cleaners: [{ type: "commercial_small", count: 1 }] });
   const markdown = engine.exportMarkdownBrief(result);
@@ -729,6 +748,24 @@ test("Markdown brief includes thresholds, eACH, target status, and safety limita
   assert.match(markdown, /Equivalent clean-air changes/);
   assert.match(markdown, /does not replace medical advice/);
   assert.equal(markdown.endsWith("\n"), true);
+});
+
+test("print brief content is structured without Markdown markers or a duplicate title", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const content = engine.printBriefContent(result, "classroom");
+  assert.equal(content.quickAnswers.length, 3);
+  assert.deepEqual(content.sections.map((section) => section.title), ["Room and outdoor air", "Filtration result", "Immediate actions"]);
+  assert.equal(JSON.stringify(content).includes("# AirSafe clean-room action brief"), false);
+  assert.equal(JSON.stringify(content).includes("##"), false);
+  assert.equal(content.quickAnswers[0].question, "Is this classroom OK?");
+  assert.match(content.sections[1].items.join("\n"), /Stays Good after/);
+});
+
+test("Markdown exporter keeps its exact copy format separate from the print brief", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const markdown = engine.exportMarkdownBrief(result, "classroom");
+  assert.equal(createHash("sha256").update(markdown).digest("hex"), "69e12b756c94137a7380d25433052a353bf9654d04778225609e7a4513569024");
+  assert.match(markdown, /^# AirSafe clean-room action brief\n/);
 });
 
 test("JSON backup export and strict restore round-trip valid input", () => {
@@ -808,6 +845,29 @@ test("exported snapshot remains valid after unit conversion and custom purifier 
   assertClose(restored.input.cleaners[0].cfm, 150, 1e-9);
 });
 
+test("JSON backup filter interval overrides built-in purifier economics", () => {
+  const input = baseInput({ cleaners: [{ type: "commercial_medium", count: 1, filterIntervalMonths: 6 }] });
+  const normalized = engine.normalizeInput(input);
+  assert.equal(normalized.cleaners[0].filterIntervalMonths, 6);
+  const analysis = engine.analyzeEconomics({
+    years: 5,
+    hoursPerDay: 12,
+    electricityRatePerKwh: 0.16,
+    cleaners: normalized.cleaners
+  });
+  assert.equal(analysis.entries[0].replacementFilterCount, 9);
+  assertClose(analysis.entries[0].replacementFilterCost, 540, 1e-9);
+  assertClose(analysis.entries[0].totalCost, 970.24, 1e-9);
+  const exported = engine.exportSnapshot(normalized);
+  assert.equal(JSON.parse(exported).input.cleaners[0].filterIntervalMonths, 6);
+  const restored = engine.restoreSnapshot(exported);
+  assert.equal(restored.input.cleaners[0].filterIntervalMonths, 6);
+  const defaultExported = engine.exportSnapshot(baseInput({ cleaners: [{ type: "commercial_medium", count: 1 }] }));
+  assert.equal("filterIntervalMonths" in JSON.parse(defaultExported).input.cleaners[0], false);
+  assert.throws(() => engine.normalizeCleaner({ type: "commercial_medium", count: 1, filterIntervalMonths: 0 }), /above zero months/);
+  assert.throws(() => engine.normalizeCleaner({ type: "commercial_medium", count: 1, filterIntervalMonths: null }), /finite nonnegative/);
+});
+
 test("UI contains required interactive sections and export controls", () => {
   const html = readProjectFile("index.html");
   for (const id of [
@@ -835,6 +895,16 @@ test("UI contains required interactive sections and export controls", () => {
   ]) {
     assert.ok(html.includes(`id="${id}"`), id);
   }
+});
+
+test("print button accessible name is its visible label and print brief is structured HTML", () => {
+  const html = readProjectFile("index.html");
+  const button = html.match(/<button[^>]*id="printButton"[^>]*>([^<]+)<\/button>/);
+  assert.ok(button, "print button tag missing");
+  assert.equal(button[1], "Print brief");
+  assert.equal(button[0].includes("aria-label"), false);
+  assert.match(html, /<div id="printBrief">/);
+  assert.doesNotMatch(html, /<pre id="printBrief">/);
 });
 
 test("app renders both required inline SVG visualizations", () => {
@@ -901,6 +971,7 @@ test("engine constants expose exact required purifier CADR presets", () => {
 
 // Runs the real src/app.js against a small fake page whose elements come from index.html.
 function bootApp(saved = {}) {
+  let focusedNode = null;
   class FakeNode {
     constructor(tag = "div") {
       Object.assign(this, { tag, childNodes: [], attributes: {}, dataset: {}, listeners: {}, value: "", text: "", open: false });
@@ -911,7 +982,13 @@ function bootApp(saved = {}) {
     get textContent() { return this.text + this.childNodes.map((child) => child.textContent).join(" "); }
     set textContent(value) { this.text = String(value); this.childNodes = []; }
     appendChild(child) { this.childNodes.push(child); return child; }
-    removeChild(child) { this.childNodes = this.childNodes.filter((item) => item !== child); }
+    removeChild(child) {
+      this.childNodes = this.childNodes.filter((item) => item !== child);
+      if (child === focusedNode) {
+        focusedNode = null;
+      }
+    }
+    focus() { focusedNode = this; }
     setAttribute(key, value) { this.attributes[key] = String(value); }
     removeAttribute(key) { delete this.attributes[key]; }
     addEventListener(type, handler) { this.listeners[type] = handler; }
@@ -929,13 +1006,16 @@ function bootApp(saved = {}) {
     setItem: (key, value) => store.set(key, String(value)),
     removeItem: (key) => store.delete(key)
   };
+  const body = new FakeNode("body");
   const document = {
     getElementById: (id) => nodes[id] || null,
     createElement: (tag) => new FakeNode(tag),
     createElementNS: (ns, tag) => new FakeNode(tag),
     querySelector: () => null,
     documentElement: new FakeNode("html"),
-    head: new FakeNode("head")
+    head: new FakeNode("head"),
+    body,
+    get activeElement() { return focusedNode || body; }
   };
   const window = { AirSafeEngine: engine, location: { protocol: "file:" }, addEventListener() {} };
   vm.runInNewContext(readProjectFile("src/app.js"), { window, document, localStorage, navigator: {}, console });
@@ -945,7 +1025,7 @@ function bootApp(saved = {}) {
   const pressed = () => nodes.scenarioList.childNodes
     .filter((button) => button.attributes["aria-pressed"] === "true")
     .map((button) => button.dataset.scenario);
-  return { nodes, store, choose, pressed };
+  return { nodes, store, choose, pressed, document };
 }
 
 const runById = (id) => engine.runScenario(id).result;
@@ -961,6 +1041,37 @@ test("app opens on the classroom with three plain answers", () => {
   assert.equal(nodes.recessAnswer.textContent, "No, move it indoors.");
   assert.equal(JSON.parse(store.get("airsafe-state-v2")).selectedScenario, "school-cr-classroom");
   assert.deepEqual(engine.defaultInput(), engine.getScenario(engine.DEFAULT_SCENARIO_ID).input);
+});
+
+test("activating a starter scenario updates its state in place and keeps keyboard focus", () => {
+  const { nodes, choose, pressed, document } = bootApp();
+  const target = nodes.scenarioList.childNodes.find((button) => button.dataset.scenario === "wildfire-bedroom-hepa");
+  assert.ok(target, "starter button missing");
+  target.focus();
+  choose("wildfire-bedroom-hepa");
+  assert.equal(document.activeElement, target);
+  assert.equal(nodes.scenarioList.childNodes.includes(target), true);
+  assert.deepEqual(pressed(), ["wildfire-bedroom-hepa"]);
+});
+
+test("rendered print brief has sections and no raw Markdown or duplicate title", () => {
+  const { nodes } = bootApp();
+  assert.equal(nodes.printBrief.childNodes.length, 4);
+  assert.equal(nodes.printBrief.childNodes[0].childNodes[0].textContent, "Quick answers");
+  const printed = nodes.printBrief.textContent;
+  assert.match(printed, /Quick answers/);
+  assert.match(printed, /Room and outdoor air/);
+  assert.match(printed, /Filtration result/);
+  assert.match(printed, /Immediate actions/);
+  assert.equal(printed.includes("#"), false);
+  assert.equal(printed.includes("AirSafe clean-room action brief"), false);
+});
+
+test("print styles force a light color scheme and white paper in dark mode", () => {
+  const css = readProjectFile("styles.css");
+  const printBlock = css.slice(css.indexOf("@media print"));
+  assert.match(printBlock, /:root,\s*html\[data-theme="dark"\]\s*\{\s*color-scheme:\s*light;/);
+  assert.match(printBlock, /html,\s*html\[data-theme="dark"\],\s*body,\s*html\[data-theme="dark"\] body\s*\{\s*background:\s*#ffffff !important;/);
 });
 
 test("old autosaved default gives way to the classroom, but a custom plan survives", () => {
@@ -1130,4 +1241,13 @@ test("README names unihacks, links its sources, and labels assumptions", () => {
     assert.ok(readme.includes(`https://${host}/`), host);
   }
   assert.match(readme, /KN95 85% \| Assumption/);
+});
+
+test("README documents filter override scope and cites the GeoHealth paper precisely", () => {
+  const readme = readProjectFile("README.md");
+  assert.match(readme, /`filterIntervalMonths` override on any purifier row/);
+  assert.match(readme, /built-in purifiers use their preset intervals when that field is omitted/);
+  assert.ok(readme.includes("https://agupubs.onlinelibrary.wiley.com/doi/10.1029/2021GH000482"));
+  assert.match(readme, /1\.9 for surgical masks \(about 47%\)/);
+  assert.match(readme, /AGU press release/);
 });
