@@ -3,7 +3,9 @@
 
   const engine = window.AirSafeEngine;
   const SVG_NS = "http://www.w3.org/2000/svg";
-  const STORAGE_KEY = "airsafe-state-v1";
+  const STORAGE_KEY = "airsafe-state-v2";
+  const OLD_STORAGE_KEY = "airsafe-state-v1";
+  const OLD_DEFAULT_SCENARIO = "wildfire-bedroom-hepa";
 
   const elements = {
     themeToggle: document.getElementById("themeToggle"),
@@ -53,14 +55,33 @@
     aqiCaption: document.getElementById("aqiCaption"),
     outdoorKpi: document.getElementById("outdoorKpi"),
     outdoorKpiSub: document.getElementById("outdoorKpiSub"),
+    roomQuestion: document.getElementById("roomQuestion"),
+    recessQuestion: document.getElementById("recessQuestion"),
+    roomAnswerRow: document.getElementById("roomAnswerRow"),
+    roomAnswer: document.getElementById("roomAnswer"),
+    roomAnswerDetail: document.getElementById("roomAnswerDetail"),
+    boxAnswer: document.getElementById("boxAnswer"),
+    boxAnswerDetail: document.getElementById("boxAnswerDetail"),
+    recessAnswerRow: document.getElementById("recessAnswerRow"),
+    recessAnswer: document.getElementById("recessAnswer"),
+    recessAnswerDetail: document.getElementById("recessAnswerDetail"),
+    advancedSettings: document.getElementById("advancedSettings"),
+    peakKpi: document.getElementById("peakKpi"),
+    peakKpiSub: document.getElementById("peakKpiSub"),
+    endKpiLabel: document.getElementById("endKpiLabel"),
     endKpi: document.getElementById("endKpi"),
     endKpiSub: document.getElementById("endKpiSub"),
     timeGoodKpi: document.getElementById("timeGoodKpi"),
+    timeReachKpi: document.getElementById("timeReachKpi"),
+    cadrNote: document.getElementById("cadrNote"),
+    infiltrationNote: document.getElementById("infiltrationNote"),
+    penetrationNote: document.getElementById("penetrationNote"),
+    depositionNote: document.getElementById("depositionNote"),
     timeModerateKpi: document.getElementById("timeModerateKpi"),
     eachKpi: document.getElementById("eachKpi"),
     targetKpi: document.getElementById("targetKpi"),
     reductionKpi: document.getElementById("reductionKpi"),
-    lossKpi: document.getElementById("lossKpi"),
+    reductionKpiSub: document.getElementById("reductionKpiSub"),
     decayChart: document.getElementById("decayChart"),
     costChart: document.getElementById("costChart"),
     costAssumptionNote: document.getElementById("costAssumptionNote"),
@@ -73,9 +94,11 @@
 
   let state = {
     input: engine.defaultInput(),
-    activeScenario: "wildfire-bedroom-hepa",
+    activeScenario: engine.DEFAULT_SCENARIO_ID,
     theme: null
   };
+  // "classroom" while the plan came from the classroom scenario, including edits to it.
+  let place = "classroom";
   let currentResult = null;
   let currentEconomics = null;
   let currentComparison = null;
@@ -145,9 +168,13 @@
     return `$${roundTo(value, 2).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }
 
+  function placeForScenario(id) {
+    return id === engine.DEFAULT_SCENARIO_ID ? "classroom" : "room";
+  }
+
   function formatMinutes(minutes) {
     if (minutes === null || minutes === undefined) {
-      return "not in 180 min";
+      return "Not reached";
     }
     if (minutes === 0) {
       return "0 min";
@@ -198,6 +225,9 @@
       for (const [pattern, element] of matchers) {
         if (pattern.test(error) && element) {
           element.setAttribute("aria-invalid", "true");
+          if (elements.advancedSettings.contains(element)) {
+            elements.advancedSettings.open = true;
+          }
         }
       }
       const purifierMatch = error.match(/^Purifier (\d+):/);
@@ -261,17 +291,45 @@
 
   function restoreAutosavedState() {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
+      const current = localStorage.getItem(STORAGE_KEY);
+      const saved = current || localStorage.getItem(OLD_STORAGE_KEY);
       if (!saved) {
         return;
       }
       const restored = engine.restoreSnapshot(saved);
+      if (!current) {
+        const oldScenario = engine.getScenario(OLD_DEFAULT_SCENARIO);
+        const isUntouchedOldDefault = restored.selectedScenario === OLD_DEFAULT_SCENARIO &&
+          oldScenario &&
+          JSON.stringify(engine.normalizeInput(restored.input)) === JSON.stringify(engine.normalizeInput(oldScenario.input));
+        // Version 1 autosaved its own default on first load, so only an untouched default is skipped.
+        if (isUntouchedOldDefault) {
+          state.theme = restored.theme;
+          if (persistState()) {
+            localStorage.removeItem(OLD_STORAGE_KEY);
+          }
+          return;
+        }
+        place = placeForScenario(restored.selectedScenario);
+        state.input = restored.input;
+        state.activeScenario = restored.selectedScenario;
+        state.theme = restored.theme;
+        if (persistState()) {
+          localStorage.removeItem(OLD_STORAGE_KEY);
+        }
+        return;
+      }
+      place = placeForScenario(restored.selectedScenario);
       state.input = restored.input;
       state.activeScenario = restored.selectedScenario;
       state.theme = restored.theme;
     } catch (error) {
       try {
-        localStorage.removeItem(STORAGE_KEY);
+        if (localStorage.getItem(STORAGE_KEY)) {
+          localStorage.removeItem(STORAGE_KEY);
+        } else {
+          localStorage.removeItem(OLD_STORAGE_KEY);
+        }
       } catch (removeError) {
         void removeError;
       }
@@ -655,6 +713,7 @@
     }
     state.input = clone(scenario.input);
     state.activeScenario = id;
+    place = placeForScenario(id);
     syncControls();
     renderFleetControls();
     renderScenarioButtons();
@@ -663,38 +722,65 @@
   }
 
   function resultStatusNarrative(result) {
-    const safeText = result.times.goodMinutes === null
-      ? "it does not reach the Good threshold within 180 minutes"
-      : result.times.goodMinutes === 0
-        ? "it starts at or below the Good threshold"
-        : `it reaches the Good threshold in about ${formatMinutes(result.times.goodMinutes)}`;
-    const targetText = result.fleet.meetsCleanRoomTarget
-      ? "The fleet meets the 5 or more equivalent clean-air changes target."
-      : "The fleet is below the 5 or more equivalent clean-air changes target.";
-    return `At steady state the clean room is modeled at ${formatPm(result.steadyState.pm25)} with AQI ${result.steadyState.aqi}, and ${safeText}. ${targetText}`;
+    const source = result.input.indoorSource;
+    const timedSource = source.rateUgPerHour > 0 && !source.continuous && source.durationMinutes > 0;
+    const settled = `${timedSource ? "Once the indoor source stops, the" : "The"} air settles near ${formatPm(result.steadyState.pm25)}, which is ${result.steadyState.category}.`;
+    const peak = result.peak.minute === 0
+      ? `It is worst at the start, at ${formatPm(result.peak.pm25)}.`
+      : `It peaks at ${formatPm(result.peak.pm25)} at minute ${formatNumber(result.peak.minute, 0)}.`;
+    return `${settled} ${peak}`;
+  }
+
+  function renderAnswers(result) {
+    const answers = engine.plainAnswers(result, place);
+    const activity = answers.place === "classroom" ? "recess" : "play";
+    elements.roomQuestion.textContent = `Is this ${answers.place} OK?`;
+    elements.recessQuestion.textContent = `Is outdoor ${activity} OK?`;
+    elements.roomAnswer.textContent = answers.room.answer;
+    elements.roomAnswerDetail.textContent = answers.room.detail;
+    elements.roomAnswerRow.dataset.level = answers.room.level;
+    elements.boxAnswer.textContent = answers.boxes.answer;
+    elements.boxAnswerDetail.textContent = answers.boxes.detail;
+    elements.recessAnswer.textContent = answers.recess.answer;
+    elements.recessAnswerDetail.textContent = answers.recess.detail;
+    elements.recessAnswerRow.dataset.level = answers.recess.level;
   }
 
   function renderSummary(result) {
+    const windowText = engine.durationText(result.end.minute);
+    renderAnswers(result);
     elements.resultNarrative.textContent = resultStatusNarrative(result);
     elements.steadyAqi.textContent = String(result.steadyState.aqi);
     elements.steadyCategory.textContent = result.steadyState.category;
-    elements.aqiCaption.textContent = "steady-state indoor AQI";
+    elements.aqiCaption.textContent = "indoor AQI once settled";
     const token = pm25Token(result.steadyState.pm25);
     elements.aqiBadge.className = `aqi-badge category-${token}`;
     elements.outdoorKpi.textContent = `AQI ${result.outdoor.aqi}`;
     elements.outdoorKpiSub.textContent = `${formatPm(result.outdoor.pm25)}, ${result.outdoor.category}`;
+    elements.peakKpi.textContent = formatPm(result.peak.pm25);
+    elements.peakKpiSub.textContent = `${result.peak.category}, ${result.peak.minute === 0 ? "at the start" : `at minute ${formatNumber(result.peak.minute, 0)}`}`;
+    elements.endKpiLabel.textContent = `Indoor after ${windowText}`;
     elements.endKpi.textContent = formatPm(result.end.filteredPm25);
     elements.endKpiSub.textContent = `AQI ${result.end.filteredAqi}, ${result.end.filteredCategory}`;
-    elements.timeGoodKpi.textContent = formatMinutes(result.times.goodMinutes);
+    elements.timeGoodKpi.textContent = formatMinutes(result.times.sustainedGoodMinutes);
+    elements.timeReachKpi.textContent = result.times.goodMinutes === null
+      ? `Good is not reached in ${windowText}`
+      : `${result.times.reboundsAboveGood ? "First reaches" : "Reaches"} Good in ${formatMinutes(result.times.goodMinutes)}`;
     elements.timeModerateKpi.textContent = result.times.moderateMinutes === null
-      ? "Moderate threshold not reached in 180 min"
-      : `Moderate threshold in ${formatMinutes(result.times.moderateMinutes)}`;
-    elements.eachKpi.textContent = `${formatNumber(result.fleet.equivalentAirChangesPerHour, 2)} eACH`;
-    elements.targetKpi.textContent = result.fleet.meetsCleanRoomTarget ? "5+ clean-room target met" : "below the 5+ target";
-    elements.reductionKpi.textContent = `${formatNumber(result.percentReductionAtEnd, 1)}%*`;
-    elements.lossKpi.textContent = `* sample model estimate, ${formatNumber(result.fleet.totalCadrCfm, 0)} CFM total CADR`;
+      ? `Not within ${windowText}.`
+      : `${formatMinutes(result.times.moderateMinutes)}.`;
+    elements.eachKpi.textContent = `${formatNumber(result.fleet.equivalentAirChangesPerHour, 2)} per hour.`;
+    elements.targetKpi.textContent = result.fleet.meetsCleanRoomTarget ? "Meets the target of 5 or more." : "Below the target of 5 or more.";
+    elements.cadrNote.textContent = currentUnitsAreMetric()
+      ? `${formatNumber(result.fleet.totalCadrM3h, 0)} m³/h.`
+      : `${formatNumber(result.fleet.totalCadrCfm, 0)} CFM.`;
+    elements.infiltrationNote.textContent = `${formatNumber(result.infiltration.ach, 2)} per hour.`;
+    elements.penetrationNote.textContent = `${formatNumber(result.infiltration.penetrationFactor * 100, 0)}%.`;
+    elements.depositionNote.textContent = `${formatNumber(result.infiltration.depositionRatePerHour, 2)} per hour.`;
+    elements.reductionKpi.textContent = `${formatNumber(result.percentReductionAtEnd, 1)}%`;
+    elements.reductionKpiSub.textContent = `model estimate after ${windowText}`;
     elements.healthGuidanceText.textContent = `${result.outdoor.category} outdoor guidance: ${result.outdoor.healthGuidance} Sensitive-group note: ${result.outdoor.sensitiveGuidance}`;
-    elements.printBrief.textContent = engine.exportMarkdownBrief(result);
+    elements.printBrief.textContent = engine.exportMarkdownBrief(result, place);
   }
 
   function pm25Token(pm25) {
@@ -711,6 +797,12 @@
 
   function unfilteredLinePath(points, xScale, yScale) {
     return points.map((point, index) => `${index === 0 ? "M" : "L"}${roundTo(xScale(point.minute), 2)},${roundTo(yScale(point.unfilteredPm25), 2)}`).join(" ");
+  }
+
+  function staysGoodText(result) {
+    return result.times.sustainedGoodMinutes === null
+      ? "It does not stay in the Good range."
+      : `It stays Good after ${formatMinutes(result.times.sustainedGoodMinutes)}.`;
   }
 
   function renderDecayChart(result) {
@@ -731,8 +823,8 @@
       "aria-labelledby": "decayChartTitle decayChartDesc",
       preserveAspectRatio: "xMidYMid meet"
     });
-    svg.appendChild(svgElement("title", { id: "decayChartTitle" }, "180 minute indoor PM2.5 decay curve"));
-    svg.appendChild(svgElement("desc", { id: "decayChartDesc" }, `Filtered indoor PM2.5 falls to ${formatPm(result.end.filteredPm25)} at minute ${duration}. The dashed unfiltered baseline ends at ${formatPm(result.end.unfilteredPm25)}.`));
+    svg.appendChild(svgElement("title", { id: "decayChartTitle" }, "Indoor PM2.5 over time"));
+    svg.appendChild(svgElement("desc", { id: "decayChartDesc" }, `Indoor PM2.5 with purifiers peaks at ${formatPm(result.peak.pm25)} at minute ${formatNumber(result.peak.minute, 0)} and is ${formatPm(result.end.filteredPm25)} at minute ${duration}. ${staysGoodText(result)} The dashed unfiltered baseline ends at ${formatPm(result.end.unfilteredPm25)}.`));
 
     const bands = [
       { low: 0, high: 9, fill: "var(--good-band)" },
@@ -797,18 +889,27 @@
     svg.appendChild(svgElement("path", { d: unfilteredLinePath(result.series, xScale, yScale), "class": "unfiltered-path" }));
     svg.appendChild(svgElement("path", { d: linePath(result.series, xScale, yScale), "class": "filtered-path" }));
 
-    const goodTime = result.times.goodMinutes;
-    if (goodTime !== null && goodTime <= duration) {
-      const cx = xScale(goodTime);
-      const cy = yScale(9);
-      svg.appendChild(svgElement("circle", { cx, cy, r: 6, "class": "safe-marker" }));
-      const label = goodTime === 0 ? "Safe at start" : `Safe in ${formatNumber(goodTime, 1)} min`;
-      const labelX = Math.min(width - margin.right - 128, Math.max(margin.left + 4, cx + 10));
-      const labelY = Math.max(margin.top + 5, cy - 32);
-      svg.appendChild(svgElement("rect", { x: labelX, y: labelY, width: 122, height: 25, "class": "safe-label-background" }));
-      svg.appendChild(svgElement("text", { x: labelX + 61, y: labelY + 17, "text-anchor": "middle", "class": "chart-label" }, label));
+    const firstGood = result.times.goodMinutes;
+    const staysGood = result.times.sustainedGoodMinutes;
+    const addMarker = (minute, pm25, text, lift) => {
+      const cx = xScale(minute);
+      const cy = yScale(pm25);
+      const labelWidth = 16 + (text.length * 6.6);
+      const labelX = Math.min(width - margin.right - labelWidth, cx + 10);
+      const labelY = Math.max(margin.top + 5, cy - lift);
+      svg.appendChild(svgElement("circle", { cx, cy, r: 6, "class": "good-marker" }));
+      svg.appendChild(svgElement("rect", { x: labelX, y: labelY, width: labelWidth, height: 25, "class": "good-label-background" }));
+      svg.appendChild(svgElement("text", { x: labelX + (labelWidth / 2), y: labelY + 17, "text-anchor": "middle", "class": "chart-label" }, text));
+    };
+    if (result.times.reboundsAboveGood) {
+      const peak = result.reboundPeak;
+      addMarker(firstGood, Math.min(9, result.initialIndoorPm25), firstGood === 0 ? "Good at start" : `Reaches Good in ${formatMinutes(firstGood)}`, 32);
+      addMarker(peak.minute, peak.pm25, `Peak ${formatNumber(peak.pm25, 1)} at ${formatNumber(peak.minute, 0)} min`, 32);
+    }
+    if (staysGood !== null) {
+      addMarker(staysGood, Math.min(9, result.initialIndoorPm25), staysGood === 0 ? "Good the whole time" : `Stays Good after ${formatMinutes(staysGood)}`, 32);
     } else {
-      svg.appendChild(svgElement("text", { x: width - margin.right - 4, y: margin.top + 18, "text-anchor": "end", "class": "chart-label" }, "Good threshold not reached in 180 min"));
+      svg.appendChild(svgElement("text", { x: width - margin.right - 4, y: margin.top + 18, "text-anchor": "end", "class": "chart-label" }, `Does not stay Good within ${engine.durationText(duration)}`));
     }
 
     elements.decayChart.appendChild(svg);
@@ -931,11 +1032,24 @@
     elements.endKpi.textContent = "-";
     elements.endKpiSub.textContent = "waiting for valid input";
     elements.timeGoodKpi.textContent = "-";
-    elements.timeModerateKpi.textContent = "waiting for valid input";
-    elements.eachKpi.textContent = "-";
-    elements.targetKpi.textContent = "waiting for valid input";
+    elements.timeModerateKpi.textContent = "-";
+    elements.timeReachKpi.textContent = "waiting for valid input";
+    elements.peakKpi.textContent = "-";
+    elements.peakKpiSub.textContent = "waiting for valid input";
     elements.reductionKpi.textContent = "-";
-    elements.lossKpi.textContent = "waiting for valid input";
+    elements.reductionKpiSub.textContent = "waiting for valid input";
+    elements.targetKpi.textContent = "";
+    for (const note of [elements.eachKpi, elements.cadrNote, elements.infiltrationNote, elements.penetrationNote, elements.depositionNote]) {
+      note.textContent = "-";
+    }
+    for (const answer of [elements.roomAnswer, elements.boxAnswer, elements.recessAnswer]) {
+      answer.textContent = "Check inputs.";
+    }
+    for (const detail of [elements.roomAnswerDetail, elements.boxAnswerDetail, elements.recessAnswerDetail]) {
+      detail.textContent = "";
+    }
+    delete elements.roomAnswerRow.dataset.level;
+    delete elements.recessAnswerRow.dataset.level;
     elements.healthGuidanceText.textContent = "Health guidance is paused until the planner inputs are valid.";
     clearNode(elements.decayChart);
     elements.decayChart.appendChild(errorNote("Forecast paused", message));
@@ -1034,7 +1148,7 @@
       if (!requireResult()) {
         return;
       }
-      const markdown = engine.exportMarkdownBrief(currentResult);
+      const markdown = engine.exportMarkdownBrief(currentResult, place);
       try {
         await navigator.clipboard.writeText(markdown);
         setMessage("Markdown brief copied.", "success");
@@ -1066,6 +1180,7 @@
           const restored = engine.restoreSnapshot(String(reader.result));
           state.input = restored.input;
           state.activeScenario = restored.selectedScenario;
+          place = placeForScenario(restored.selectedScenario);
           state.theme = restored.theme;
           applyTheme(state.theme);
           syncControls();
@@ -1121,12 +1236,12 @@
         setMessage("Fix the input problem before printing.", "error");
         return;
       }
-      elements.printBrief.textContent = engine.exportMarkdownBrief(currentResult);
+      elements.printBrief.textContent = engine.exportMarkdownBrief(currentResult, place);
       window.print();
     });
     window.addEventListener("beforeprint", () => {
       if (currentResult) {
-        elements.printBrief.textContent = engine.exportMarkdownBrief(currentResult);
+        elements.printBrief.textContent = engine.exportMarkdownBrief(currentResult, place);
       }
     });
   }

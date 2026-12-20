@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="AirSafe is an offline wildfire smoke, indoor air quality, mask, and DIY Corsi-Rosenthal clean-room planner.">
+  <meta name="description" content="AirSafe tells a teacher or principal, on a smoky day, whether a classroom is OK, how many Corsi-Rosenthal boxes to build, and whether outdoor recess is OK. Works offline.">
   <meta name="theme-color" content="#0b5f59">
   <title>AirSafe - Wildfire Smoke Clean-Room Planner</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -37,13 +37,13 @@
   <main id="main" class="page-shell" tabindex="-1">
     <section class="honesty-notice" aria-label="Planner limitations">
       <strong>Offline educational planner.</strong>
-      <span>AirSafe uses a well-mixed room model and published EPA PM2.5 breakpoints. It does not measure your air, replace medical advice, or replace a professional building assessment.</span>
+      <span>AirSafe estimates smoke in a room from the numbers you enter. It does not measure your air, replace medical advice, or replace a professional building assessment.</span>
     </section>
 
     <div class="app-layout">
       <aside class="panel planner-panel" aria-labelledby="planner-heading">
         <div class="panel-heading">
-          <h2 id="planner-heading">Plan a clean room</h2>
+          <h2 id="planner-heading">Describe your room</h2>
           <span class="local-pill">Offline</span>
         </div>
 
@@ -84,18 +84,23 @@
           <section class="control-section" aria-labelledby="envelope-heading">
             <h3 id="envelope-heading">Building leakage</h3>
             <div class="field-grid two-columns">
-              <label class="field" for="envelopeSelect"><span>Envelope leakage</span>
+              <label class="field" for="envelopeSelect"><span>How drafty is the building?</span>
                 <select id="envelopeSelect">
-                  <option value="tight">Tight, 0.25 ACH</option>
-                  <option value="average">Average, 0.50 ACH</option>
-                  <option value="leaky">Leaky, 1.10 ACH</option>
-                  <option value="custom">Custom ACH</option>
+                  <option value="tight">Tight, newer</option>
+                  <option value="average">Average</option>
+                  <option value="leaky">Leaky, older</option>
+                  <option value="custom">Custom</option>
                 </select>
               </label>
-              <label class="field" id="customAchField" for="customAch" hidden><span>Custom infiltration ACH</span><input id="customAch" type="number" inputmode="decimal" min="0.01" max="5" step="0.01"></label>
-              <label class="field" for="penetrationFactor"><span>Penetration factor P</span><input id="penetrationFactor" type="number" inputmode="decimal" min="0.7" max="0.9" step="0.01" required></label>
-              <label class="field" for="depositionRate"><span>Deposition rate, per hour</span><input id="depositionRate" type="number" inputmode="decimal" min="0" max="2" step="0.01" required></label>
+              <label class="field" id="customAchField" for="customAch" hidden><span>Outdoor air leaks, room volumes per hour</span><input id="customAch" type="number" inputmode="decimal" min="0.01" max="5" step="0.01"></label>
             </div>
+            <details class="advanced-settings" id="advancedSettings">
+              <summary>Advanced particle settings</summary>
+              <div class="field-grid two-columns">
+              <label class="field" for="penetrationFactor"><span>Share of outdoor smoke that gets through leaks (penetration factor)</span><input id="penetrationFactor" type="number" inputmode="decimal" min="0.7" max="0.9" step="0.01" required></label>
+              <label class="field" for="depositionRate"><span>Settling speed, per hour (deposition rate)</span><input id="depositionRate" type="number" inputmode="decimal" min="0" max="2" step="0.01" required></label>
+              </div>
+            </details>
           </section>
 
           <section class="control-section" aria-labelledby="source-heading">
@@ -119,10 +124,10 @@
 
           <section class="control-section" aria-labelledby="fleet-heading">
             <div class="section-title-row">
-              <h3 id="fleet-heading">Air cleaner fleet</h3>
+              <h3 id="fleet-heading">Air cleaners</h3>
               <button class="text-button" type="button" id="addCleanerButton">Add purifier</button>
             </div>
-            <p class="control-note">Combine commercial HEPA units, DIY boxes, or a custom purifier. CADR means clean air delivery rate.</p>
+            <p class="control-note">Combine commercial HEPA units, DIY boxes, or a custom purifier. CADR (clean air delivery rate) is how much clean air a unit makes.</p>
             <div class="fleet-list" id="fleetList"></div>
           </section>
 
@@ -149,30 +154,58 @@
       </aside>
 
       <div class="content-column">
+        <section class="panel answers-panel" aria-labelledby="answers-heading" aria-live="polite">
+          <h2 id="answers-heading">Smoky day answers</h2>
+          <div class="answer-row" id="roomAnswerRow">
+            <h3 id="roomQuestion">Is this classroom OK?</h3>
+            <div><strong id="roomAnswer">-</strong><p id="roomAnswerDetail"></p></div>
+          </div>
+          <div class="answer-row" id="boxAnswerRow">
+            <h3>How many Corsi-Rosenthal boxes to build?</h3>
+            <div><strong id="boxAnswer">-</strong><p id="boxAnswerDetail"></p></div>
+          </div>
+          <div class="answer-row" id="recessAnswerRow">
+            <h3 id="recessQuestion">Is outdoor recess OK?</h3>
+            <div><strong id="recessAnswer">-</strong><p id="recessAnswerDetail"></p></div>
+          </div>
+        </section>
+
         <section class="result-hero panel" aria-labelledby="result-heading">
           <div class="result-copy">
-            <h2 id="result-heading">Clean-room forecast</h2>
+            <h2 id="result-heading">Where the air settles</h2>
             <p id="resultNarrative">Run the planner to see the forecast.</p>
           </div>
           <div class="aqi-badge" id="aqiBadge">
             <span class="aqi-number" id="steadyAqi">0</span>
             <span class="aqi-category" id="steadyCategory">Good</span>
-            <span class="aqi-caption" id="aqiCaption">steady-state indoor AQI</span>
+            <span class="aqi-caption" id="aqiCaption">indoor AQI once settled</span>
           </div>
         </section>
 
         <section class="kpi-grid" aria-label="Key model results">
           <article class="kpi-card"><span>Outdoor air</span><strong id="outdoorKpi">-</strong><small id="outdoorKpiSub">-</small></article>
-          <article class="kpi-card"><span>180 minute indoor</span><strong id="endKpi">-</strong><small id="endKpiSub">-</small></article>
-          <article class="kpi-card"><span>Time to Good</span><strong id="timeGoodKpi">-</strong><small id="timeModerateKpi">-</small></article>
-          <article class="kpi-card"><span>Clean-air changes</span><strong id="eachKpi">-</strong><small id="targetKpi">-</small></article>
-          <article class="kpi-card"><span>Reduction at 180 min, sample</span><strong id="reductionKpi">-</strong><small id="lossKpi">-</small></article>
+          <article class="kpi-card"><span>Peak indoor PM2.5</span><strong id="peakKpi">-</strong><small id="peakKpiSub">-</small></article>
+          <article class="kpi-card"><span>Stays Good after</span><strong id="timeGoodKpi">-</strong><small id="timeReachKpi">-</small></article>
+          <article class="kpi-card"><span id="endKpiLabel">Indoor after 3 hours</span><strong id="endKpi">-</strong><small id="endKpiSub">-</small></article>
+          <article class="kpi-card"><span>Less smoke than no purifier</span><strong id="reductionKpi">-</strong><small id="reductionKpiSub">-</small></article>
         </section>
+
+        <details class="panel tech-panel" id="techNotes">
+          <summary>Technical numbers explained</summary>
+          <dl class="tech-list">
+            <div><dt>Equivalent air changes per hour (eACH)</dt><dd><strong id="eachKpi">-</strong> <span id="targetKpi"></span> How many times an hour the purifiers clean a full room of air.</dd></div>
+            <div><dt>Clean air delivery rate (CADR)</dt><dd><strong id="cadrNote">-</strong> How much clean air all the planned units make together. Box counts above use 401 CFM per box, the rate EPA measured in smoke. The planner's 450 and 600 CFM box settings are higher planning assumptions.</dd></div>
+            <div><dt>Outdoor air leaking in (infiltration)</dt><dd><strong id="infiltrationNote">-</strong> How many room volumes of outdoor air leak in each hour.</dd></div>
+            <div><dt>Penetration factor</dt><dd><strong id="penetrationNote">-</strong> The share of outdoor particles that make it through cracks instead of sticking to them.</dd></div>
+            <div><dt>Deposition rate</dt><dd><strong id="depositionNote">-</strong> How quickly particles settle on floors and furniture without a purifier.</dd></div>
+            <div><dt>First reaches Moderate</dt><dd><strong id="timeModerateKpi">-</strong> PM2.5 at or below 35.4 µg/m³.</dd></div>
+          </dl>
+        </details>
 
         <section class="panel chart-panel" aria-labelledby="decay-heading">
           <div class="panel-heading">
-            <h2 id="decay-heading">180 minute indoor PM2.5 decay</h2>
-            <span class="chart-note">solid filtered, dashed unfiltered</span>
+            <h2 id="decay-heading">Indoor smoke over time</h2>
+            <span class="chart-note">solid with purifiers, dashed without</span>
           </div>
           <div class="chart-wrap" id="decayChart"></div>
           <div class="threshold-legend" aria-label="EPA threshold legend">
@@ -210,9 +243,10 @@
         <section class="panel method-panel" aria-labelledby="method-heading">
           <h2 id="method-heading">Model and health guidance</h2>
           <div class="method-copy">
-            <p>The room is treated as one well-mixed volume. Outdoor particles enter through envelope leakage, some are removed by deposition, and purifiers add equivalent clean-air changes. Indoor sources can be continuous or timed spikes.</p>
+            <p>The room is treated as one well-mixed volume. Outdoor smoke leaks in, some of it settles out, and purifiers remove the rest over time. Indoor sources such as cooking can run the whole time or as a timed spike.</p>
             <p id="healthGuidanceText">Health guidance appears here after the model runs.</p>
-            <p>The clean-room target used here is at least 5 equivalent clean-air changes per hour, a practical planning target drawn from public clean-room guidance. The exact best target for a building depends on occupancy, ventilation, noise, and local public-health advice.</p>
+            <p>The target of 5 or more air changes per hour comes from CDC and NIOSH advice on clean indoor air, which says it does not guarantee safe air. ASHRAE does not endorse 5 as a target and sets clean air per person for infection risk instead, 40 CFM each in a classroom.</p>
+            <p>Sources: <a href="https://www.epa.gov/system/files/documents/2024-02/pm-naaqs-air-quality-index-fact-sheet.pdf">EPA AQI breakpoints</a>, <a href="https://www.epa.gov/air-research/research-diy-air-cleaners-reduce-wildfire-smoke-indoors">EPA smoke tests of DIY air cleaners</a>, <a href="https://www.cdc.gov/niosh/ventilation/prevention/Aim-for-5.html">CDC and NIOSH on air changes</a>, <a href="https://www.ashrae.org/file%20library/technical%20resources/free%20resources/school-iaq-fact-sheets-final.pdf">ASHRAE school fact sheets</a>, <a href="https://doh.wa.gov/sites/default/files/legacy/Documents/Pubs//334-332.pdf">Washington State guide to children's outdoor activity</a>, <a href="https://corsirosenthalfoundation.org/">Corsi-Rosenthal Foundation</a>. The README lists which numbers are assumptions.</p>
           </div>
         </section>
       </div>

@@ -1,15 +1,17 @@
 # AirSafe
 
-AirSafe is a standalone, offline-first wildfire smoke, indoor air quality, respiratory mask, and DIY Corsi-Rosenthal clean-room planner built for Code for Humanity.
+AirSafe helps a teacher or principal on a smoky day. It answers three questions in plain English: is this classroom OK, how many Corsi-Rosenthal boxes should we build, and is outdoor recess OK? It was built for **unihacks**, Clean Air track.
 
 It runs as plain HTML, CSS, and JavaScript with zero npm dependencies, zero external fonts, zero external images, zero analytics, and no network service of its own. It can be opened directly as a file or served over local HTTP.
 
 ## What it does
 
+- Opens on a classroom with an outdoor AQI of 165 and puts the three answers at the top of the results.
+- Reports the peak indoor PM2.5, when the room first reaches the Good range, and when it stays there. Cooking can push a room back out of Good, so the first time alone can mislead.
 - Converts PM2.5 and US AQI in both directions using the revised 2024 US EPA piecewise-linear PM2.5 breakpoints, including the May 2024 Good threshold of 9.0 µg/m³.
 - Models a room as a well-mixed indoor volume with infiltration, envelope penetration, particle deposition, indoor source spikes, and any combination of commercial or DIY air cleaners.
 - Solves the indoor mass-balance equation exactly with exponential decay rather than iterative Euler steps.
-- Reports steady-state PM2.5, equivalent clean-air changes per hour, time to the Good and Moderate thresholds, end-of-run concentration, and percent reduction compared with the same room without filtration.
+- Reports steady-state PM2.5, equivalent clean-air changes per hour, first time to the Good and Moderate thresholds, end-of-run concentration, and percent reduction compared with the same room without filtration.
 - Compares five-year commercial HEPA and Corsi-Rosenthal ownership costs per 100 CFM, including replacement filters and electricity.
 - Includes a step-by-step Corsi-Rosenthal box shopping, assembly, cardboard shroud, and fan-safety checklist.
 - Estimates effective inhaled PM2.5 and equivalent AQI for no mask, cloth, surgical, well-fitted KN95, and fit-tested N95 masks.
@@ -63,7 +65,11 @@ C(t) = Css + (C0 - Css) * exp(-L * t)
 
 Timed indoor sources are piecewise constant. The engine resets the concentration at the start and end of the spike and applies the same exact exponential solution to each constant-source segment.
 
-The 5 or more eACH clean-room target is a planning target inspired by public clean-room guidance, not a guarantee of safety. Real buildings are not perfectly mixed, filter performance changes as filters load, and infiltration varies with wind, temperature, open doors, and mechanical ventilation.
+"Stays Good after" is the start of the last stretch at or below 9.0 µg/m³ that lasts to the end of the modeled window. Between source changes the curve only rises or only falls, so it is solved exactly instead of read off the plotted points.
+
+The box count is the smallest number of boxes that gives the room 5 or more eACH and keeps its settled PM2.5 in the Good range, counting any other purifiers in the plan. It uses 401 CFM per box, the rate EPA measured in smoke, not the higher planning presets below.
+
+The 5 or more eACH target is CDC and NIOSH advice, not a guarantee of safety, and using it for smoke is this app's choice. Real buildings are not perfectly mixed, filter performance changes as filters load, and infiltration varies with wind, temperature, open doors, and mechanical ventilation.
 
 ## Built-in purifier assumptions
 
@@ -78,6 +84,25 @@ The commercial presets are planning examples, not endorsements:
 
 Electricity, runtime, filter interval, and custom purifier assumptions can be changed in the interface or the JSON backup.
 
+## Sources and assumptions
+
+| Number in AirSafe | Where it comes from |
+| --- | --- |
+| PM2.5 and AQI breakpoints | [EPA 2024 AQI fact sheet](https://www.epa.gov/system/files/documents/2024-02/pm-naaqs-air-quality-index-fact-sheet.pdf). |
+| 5 or more eACH | [CDC and NIOSH, How Much Ventilation Is Enough?](https://www.cdc.gov/niosh/ventilation/prevention/Aim-for-5.html), which says it will not guarantee safe air. [ASHRAE](https://www.ashrae.org/file%20library/technical%20resources/free%20resources/school-iaq-fact-sheets-final.pdf) does not endorse 5 as a performance target. Its Standard 241 sets clean air per person for infection risk instead, 40 CFM each in a classroom. |
+| 401 CFM per Corsi-Rosenthal box in the box count | [EPA smoke tests of DIY air cleaners](https://www.epa.gov/air-research/research-diy-air-cleaners-reduce-wildfire-smoke-indoors): 401 ± 31 for four 1 inch MERV-13 filters with a shroud. |
+| 450 and 600 CFM box presets | Planning assumptions, higher than the EPA result. A [UC Davis case study](https://energy.ucdavis.edu/wp-content/uploads/Case-Study_DIY-Portable-Air-Cleaners-083121.pdf) estimated only 165 to 239 for its four-filter build, which it calls conservative. Results depend on the fan, filters, and speed. |
+| 180 CFM single-filter fan preset | Planning assumption. The same EPA tests measured 111 with one 1 inch filter, 156 with a shroud, and 248 with a 4 inch filter and shroud. |
+| Commercial HEPA CADR, watts, and all prices | Planning assumptions, not measurements of a product. Use the CADR printed on the unit's label. |
+| Cloth 25%, surgical 55%, N95 95% | Planning assumptions rounded from the Kodros et al. smoke study as reported by the [American Geophysical Union](https://news.agu.org/press-release/study-shows-n95-respirators-could-offer-robust-protection-from-wildfire-smoke/): exposure cut by a factor of 1.4 for cotton (about 29%), 1.9 for surgical masks (about 47%), 2.2 for synthetic masks (about 55%), and 16 for N95 (about 94%). Surgical 55% in the preset is an AirSafe planning assumption (matching the synthetic-mask factor) and overstates a loose surgical mask when leaks occur. |
+| KN95 85% | Assumption. No smoke test of KN95 masks was found. |
+| Gas stove, 12,000 µg per hour | Assumption within the range in [Lawrence Berkeley National Laboratory's review](https://www.osti.gov/servlets/purl/1172959), whose gas range and oven tests have a geometric mean of 1,700 and an arithmetic mean of 38,000 µg per hour. Real cooking varies widely. |
+| Candle 2,500 and incense 9,000 µg per hour | Assumptions. The same review supports only the order: cooking highest, then incense, then candles. |
+| Outdoor recess bands | [Washington State Department of Health guide 334-332](https://doh.wa.gov/sites/default/files/legacy/Documents/Pubs//334-332.pdf), 15 minutes to 1 hour of activity. Other states and districts may differ. |
+| Building leakage, penetration, and deposition | Planning assumptions that can be changed in the app. |
+
+The [Corsi-Rosenthal Foundation](https://corsirosenthalfoundation.org/) has build instructions and background on the boxes.
+
 ## Privacy and offline behavior
 
 AirSafe stores planner state only in the browser's local storage on the same device. It does not send input values, exported files, or usage data anywhere. JSON restore validates the snapshot kind, schema version, supported fields, scenario names, theme values, and model ranges before accepting a file.
@@ -88,4 +113,4 @@ AirSafe is an educational planning tool. It does not measure indoor air, diagnos
 
 ## AI disclosure
 
-Built with AI-assisted coding and design tools; all equations, exports, offline behavior, and tests were implemented and verified locally.
+Built with AI-assisted coding and design tools; all equations, exports, offline behavior, and tests were implemented and verified locally. AI tools wrote most of the code, tests, and text, including this README, and an AI tool checked the sources above. AirSafe itself uses no AI when it runs. This project has no test of its estimates against an air monitor in a real classroom.

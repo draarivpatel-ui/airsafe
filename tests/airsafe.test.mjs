@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync } from "node:fs";
+import vm from "node:vm";
 
 const require = createRequire(import.meta.url);
 const enginePath = fileURLToPath(new URL("../src/air_engine.js", import.meta.url));
@@ -611,14 +612,14 @@ test("all five required starter scenarios exist with expected identities", () =>
   const scenarios = engine.getStarterScenarios();
   assert.equal(scenarios.length, 5);
   assert.deepEqual(scenarios.map((scenario) => scenario.id), [
-    "wildfire-bedroom-hepa",
     "school-cr-classroom",
+    "wildfire-bedroom-hepa",
     "leaky-apartment-warning",
     "woodsmoke-stove-spike",
     "asthma-clean-room-target"
   ]);
-  assert.match(scenarios[0].subtitle, /AQI 220/);
-  assert.match(scenarios[1].subtitle, /AQI 165/);
+  assert.match(scenarios[0].subtitle, /AQI 165/);
+  assert.match(scenarios[1].subtitle, /AQI 220/);
   assert.match(scenarios[2].subtitle, /AQI 185/);
   assert.match(scenarios[3].subtitle, /gas stove/i);
   assert.match(scenarios[4].subtitle, /5/);
@@ -842,7 +843,9 @@ test("app renders both required inline SVG visualizations", () => {
   assert.match(app, /renderCostChart/);
   assert.match(app, /unfiltered-path/);
   assert.match(app, /filtered-path/);
-  assert.match(app, /Safe in/);
+  assert.doesNotMatch(app, /Safe (in|at)\b/);
+  assert.match(app, /Reaches Good in/);
+  assert.match(app, /Stays Good after/);
   assert.match(app, /cost-bar/);
 });
 
@@ -894,4 +897,237 @@ test("engine constants expose exact required purifier CADR presets", () => {
   assert.equal(engine.CLEANER_PRESETS.corsi_rosenthal.cfmMedium, 450);
   assert.equal(engine.CLEANER_PRESETS.corsi_rosenthal.cfmHigh, 600);
   assert.equal(engine.CLEANER_PRESETS.single_filter_fan.cfm, 180);
+});
+
+// Runs the real src/app.js against a small fake page whose elements come from index.html.
+function bootApp(saved = {}) {
+  class FakeNode {
+    constructor(tag = "div") {
+      Object.assign(this, { tag, childNodes: [], attributes: {}, dataset: {}, listeners: {}, value: "", text: "", open: false });
+      this.classList = { toggle() {} };
+    }
+    get firstChild() { return this.childNodes[0]; }
+    get childElementCount() { return this.childNodes.length; }
+    get textContent() { return this.text + this.childNodes.map((child) => child.textContent).join(" "); }
+    set textContent(value) { this.text = String(value); this.childNodes = []; }
+    appendChild(child) { this.childNodes.push(child); return child; }
+    removeChild(child) { this.childNodes = this.childNodes.filter((item) => item !== child); }
+    setAttribute(key, value) { this.attributes[key] = String(value); }
+    removeAttribute(key) { delete this.attributes[key]; }
+    addEventListener(type, handler) { this.listeners[type] = handler; }
+    querySelectorAll() { return []; }
+    querySelector() { return null; }
+    contains() { return false; }
+  }
+  const nodes = {};
+  for (const [, id] of readProjectFile("index.html").matchAll(/\bid="([^"]+)"/g)) {
+    nodes[id] = new FakeNode();
+  }
+  const store = new Map(Object.entries(saved));
+  const localStorage = {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value)),
+    removeItem: (key) => store.delete(key)
+  };
+  const document = {
+    getElementById: (id) => nodes[id] || null,
+    createElement: (tag) => new FakeNode(tag),
+    createElementNS: (ns, tag) => new FakeNode(tag),
+    querySelector: () => null,
+    documentElement: new FakeNode("html"),
+    head: new FakeNode("head")
+  };
+  const window = { AirSafeEngine: engine, location: { protocol: "file:" }, addEventListener() {} };
+  vm.runInNewContext(readProjectFile("src/app.js"), { window, document, localStorage, navigator: {}, console });
+  const choose = (id) => nodes.scenarioList.listeners.click({
+    target: { closest: () => ({ dataset: { scenario: id } }) }
+  });
+  const pressed = () => nodes.scenarioList.childNodes
+    .filter((button) => button.attributes["aria-pressed"] === "true")
+    .map((button) => button.dataset.scenario);
+  return { nodes, store, choose, pressed };
+}
+
+const runById = (id) => engine.runScenario(id).result;
+
+test("app opens on the classroom with three plain answers", () => {
+  const { nodes, pressed, store } = bootApp();
+  assert.deepEqual(pressed(), ["school-cr-classroom"]);
+  assert.equal(nodes.roomLength.value, "24");
+  assert.equal(nodes.roomQuestion.textContent, "Is this classroom OK?");
+  assert.equal(nodes.roomAnswer.textContent, "Yes, after about 18 minutes.");
+  assert.equal(nodes.boxAnswer.textContent, "Build 2.");
+  assert.equal(nodes.recessQuestion.textContent, "Is outdoor recess OK?");
+  assert.equal(nodes.recessAnswer.textContent, "No, move it indoors.");
+  assert.equal(JSON.parse(store.get("airsafe-state-v2")).selectedScenario, "school-cr-classroom");
+  assert.deepEqual(engine.defaultInput(), engine.getScenario(engine.DEFAULT_SCENARIO_ID).input);
+});
+
+test("old autosaved default gives way to the classroom, but a custom plan survives", () => {
+  const wildfire = engine.getScenario("wildfire-bedroom-hepa").input;
+  const oldDefault = bootApp({
+    "airsafe-state-v1": engine.exportSnapshot(wildfire, { selectedScenario: "wildfire-bedroom-hepa", theme: "dark" })
+  });
+  assert.deepEqual(oldDefault.pressed(), ["school-cr-classroom"]);
+  assert.equal(oldDefault.store.has("airsafe-state-v1"), false);
+  assert.equal(JSON.parse(oldDefault.store.get("airsafe-state-v2")).theme, "dark");
+
+  const custom = bootApp({ "airsafe-state-v1": engine.exportSnapshot({ ...wildfire, room: { length: 33, width: 10, height: 8 } }) });
+  assert.equal(custom.nodes.roomLength.value, "33");
+  assert.equal(custom.nodes.roomQuestion.textContent, "Is this room OK?");
+
+  const chosen = bootApp({ "airsafe-state-v2": engine.exportSnapshot(wildfire, { selectedScenario: "wildfire-bedroom-hepa" }) });
+  assert.deepEqual(chosen.pressed(), ["wildfire-bedroom-hepa"]);
+});
+
+test("answers come first in the results and jargon stays out of them", () => {
+  const html = readProjectFile("index.html");
+  const order = ['class="content-column"', 'id="roomAnswer"', 'id="boxAnswer"', 'id="recessAnswer"', 'id="resultNarrative"', 'class="kpi-grid"', 'id="eachKpi"'];
+  const positions = order.map((marker) => html.indexOf(marker));
+  assert.ok(positions.every((position) => position > 0));
+  assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
+  for (const scenario of engine.getStarterScenarios()) {
+    const text = JSON.stringify(engine.plainAnswers(engine.simulateRoom(scenario.input), "classroom"));
+    assert.doesNotMatch(text, /\beACH\b|\bCADR\b|penetration|steady|deposition|infiltration/, scenario.id);
+  }
+});
+
+test("woodsmoke cooking spike reports the peak and the lasting return to Good", () => {
+  const result = runById("woodsmoke-stove-spike");
+  assertClose(result.times.goodMinutes, 8, 0.01);
+  assertClose(result.peak.pm25, 37.7433, 1e-3);
+  assert.equal(result.peak.minute, 60);
+  assertClose(result.times.sustainedGoodMinutes, 71.528, 1e-3);
+  assert.equal(result.times.reboundsAboveGood, true);
+  assert.ok(result.series[71].filteredPm25 > 9);
+  assert.ok(result.series.slice(72).every((point) => point.filteredPm25 <= 9));
+  const answer = engine.plainAnswers(result, "room").room;
+  assert.equal(answer.answer, "Yes, after about 72 minutes.");
+  assert.match(answer.detail, /37\.7 µg\/m³ at minute 60/);
+  const brief = engine.exportMarkdownBrief(result);
+  assert.match(brief, /Highest indoor PM2\.5: 37\.7 µg\/m³ at minute 60\./);
+  assert.match(brief, /Stays Good after: 71\.5 minutes\./);
+});
+
+test("woodsmoke page and chart show both times and the peak, never a safe claim", () => {
+  const { nodes, choose } = bootApp();
+  choose("woodsmoke-stove-spike");
+  assert.equal(nodes.timeGoodKpi.textContent, "71.5 min");
+  assert.equal(nodes.timeReachKpi.textContent, "First reaches Good in 8 min");
+  assert.equal(nodes.peakKpi.textContent, "37.7 µg/m³");
+  const chart = nodes.decayChart.textContent;
+  assert.match(chart, /Reaches Good in 8 min/);
+  assert.match(chart, /Peak 37\.7 at 60 min/);
+  assert.match(chart, /Stays Good after 71\.5 min/);
+  assert.doesNotMatch(chart, /\bsafe\b/i);
+});
+
+test("lasting Good time handles no source, no purifier, and a source running at the end", () => {
+  for (const id of ["school-cr-classroom", "wildfire-bedroom-hepa", "asthma-clean-room-target"]) {
+    const { times, peak } = runById(id);
+    assertClose(times.sustainedGoodMinutes, times.goodMinutes, 1e-5, id);
+    assert.equal(times.reboundsAboveGood, false, id);
+    assert.equal(peak.minute, 0, id);
+  }
+  const leaky = runById("leaky-apartment-warning");
+  assert.equal(leaky.times.goodMinutes, null);
+  assert.equal(leaky.times.sustainedGoodMinutes, null);
+  assert.equal(engine.plainAnswers(leaky, "room").room.answer, "No.");
+
+  const input = engine.getScenario("woodsmoke-stove-spike").input;
+  input.indoorSource.startMinute = 150;
+  const late = engine.simulateRoom(input);
+  assert.ok(late.times.goodMinutes < 9);
+  assert.equal(late.times.sustainedGoodMinutes, null);
+  assert.equal(late.times.reboundsAboveGood, true);
+  assert.equal(engine.plainAnswers(late, "room").room.answer, "Not within 3 hours.");
+});
+
+test("rebound text uses the rebound peak when the room started out smokier", () => {
+  const input = engine.getScenario("woodsmoke-stove-spike").input;
+  input.initialIndoorPm25 = 60;
+  const result = engine.simulateRoom(input);
+  assert.equal(result.peak.minute, 0);
+  assert.equal(result.reboundPeak.minute, 60);
+  assert.match(engine.plainAnswers(result, "room").room.detail, /climb back to 37\.8 µg\/m³ at minute 60/);
+});
+
+test("lasting Good time and peak agree with the sampled curve across varied rooms", () => {
+  let rebounds = 0;
+  for (let i = 0; i < 400; i += 1) {
+    const result = simulate({
+      outdoorPm25: (i * 37) % 160,
+      initialIndoorPm25: (i * 13) % 90,
+      cleaners: i % 5 === 0 ? [] : [{ type: "custom", count: 1, cfm: 40 + ((i * 29) % 300), watts: 50, upfrontCost: 1, replacementFilterCost: 1, filterIntervalMonths: 6 }],
+      indoorSource: { type: "custom", rateUgPerHour: 500 + ((i * 911) % 20000), startMinute: (i * 7) % 170, durationMinutes: (i * 11) % 60, continuous: false }
+    });
+    const above = result.series.filter((point) => point.filteredPm25 > 9);
+    const lastAbove = above.length === 0 ? -1 : above[above.length - 1].minute;
+    const sustained = result.times.sustainedGoodMinutes;
+    if (lastAbove === 180) {
+      assert.equal(sustained, null, `case ${i}`);
+    } else {
+      assert.ok(sustained >= lastAbove - 1e-5 && sustained <= lastAbove + 1 + 1e-5, `case ${i}: ${sustained} vs ${lastAbove}`);
+    }
+    assertClose(result.peak.pm25, Math.max(...result.series.map((point) => point.filteredPm25)), 1e-9, `peak ${i}`);
+    rebounds += result.times.reboundsAboveGood ? 1 : 0;
+  }
+  assert.ok(rebounds > 20, `expected many rebound cases, got ${rebounds}`);
+});
+
+test("box count is the fewest that meets the air target and keeps the room Good", () => {
+  const classroom = runById("school-cr-classroom").boxPlan;
+  assert.equal(classroom.boxesNeeded, 2);
+  assert.equal(classroom.cfmPerBox, 401);
+  assert.equal(classroom.partsCost, 130);
+  assert.ok((1 * 401 * 60) / 6480 < 5);
+  assert.ok((2 * 401 * 60) / 6480 >= 5);
+
+  const input = engine.getScenario("school-cr-classroom").input;
+  input.cleaners = [];
+  const empty = engine.plainAnswers(engine.simulateRoom(input), "classroom").boxes;
+  assert.equal(empty.count, 2);
+  assert.match(empty.detail, /has 0, so add 2/);
+
+  const smoky = engine.simulateRoom({ ...input, envelope: "leaky", penetrationFactor: 0.9, outdoorAqi: 400 });
+  assert.ok(smoky.boxPlan.boxesNeeded > 2);
+
+  const huge = engine.simulateRoom({ ...input, room: { length: 300, width: 300, height: 30 } });
+  assert.equal(huge.boxPlan.boxesNeeded, null);
+  assert.equal(engine.plainAnswers(huge, "classroom").boxes.answer, "More than 20.");
+});
+
+test("recess answer changes at the AQI 50, 100, and 150 band edges", () => {
+  const recess = (outdoorAqi) => engine.plainAnswers(engine.simulateRoom({ ...engine.defaultInput(), outdoorAqi }), "classroom").recess.answer;
+  assert.equal(recess(50), "Yes.");
+  assert.equal(recess(51), "Yes, with care.");
+  assert.equal(recess(100), "Yes, with care.");
+  assert.equal(recess(101), "Only gentle play.");
+  assert.equal(recess(150), "Only gentle play.");
+  assert.equal(recess(151), "No, move it indoors.");
+});
+
+test("service worker activation deletes only older airsafe caches", async () => {
+  const deleted = [];
+  const handlers = {};
+  const caches = {
+    keys: async () => ["airsafe-v1", "airsafe-v2", "foodlink-v1", "other-airsafe-v1"],
+    delete: async (name) => deleted.push(name)
+  };
+  const self = { addEventListener: (type, handler) => { handlers[type] = handler; }, clients: { claim: async () => undefined } };
+  vm.runInNewContext(readProjectFile("sw.js"), { self, caches, URL, Response, fetch: () => undefined });
+  let pending;
+  handlers.activate({ waitUntil: (promise) => { pending = promise; } });
+  await pending;
+  assert.deepEqual(deleted, ["airsafe-v1"]);
+});
+
+test("README names unihacks, links its sources, and labels assumptions", () => {
+  const readme = readProjectFile("README.md");
+  assert.match(readme, /\*\*unihacks\*\*, Clean Air track/);
+  assert.doesNotMatch(readme, /Code for Humanity/i);
+  for (const host of ["www.epa.gov", "www.cdc.gov", "www.ashrae.org", "corsirosenthalfoundation.org", "www.osti.gov", "doh.wa.gov"]) {
+    assert.ok(readme.includes(`https://${host}/`), host);
+  }
+  assert.match(readme, /KN95 85% \| Assumption/);
 });

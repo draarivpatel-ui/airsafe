@@ -16,6 +16,11 @@
   const GOOD_THRESHOLD_PM25 = 9.0;
   const MODERATE_THRESHOLD_PM25 = 35.4;
   const CLEAN_ROOM_TARGET_EACH = 5;
+  // EPA measured 401 CFM in smoke for a four-filter box with a shroud. Box counts use
+  // this lower figure, not the 450 and 600 CFM planning presets below.
+  const CR_BOX_MEASURED_SMOKE_CFM = 401;
+  const MAX_RECOMMENDED_BOXES = 20;
+  const DEFAULT_SCENARIO_ID = "school-cr-classroom";
 
   const PM25_AQI_BREAKPOINTS = deepFreeze([
     {
@@ -192,28 +197,6 @@
 
   const STARTER_SCENARIOS = deepFreeze([
     {
-      id: "wildfire-bedroom-hepa",
-      title: "Wildfire Smoke Emergency",
-      subtitle: "AQI 220, bedroom plus medium HEPA",
-      audience: "Families",
-      input: {
-        units: "imperial",
-        room: { length: 12, width: 10, height: 8 },
-        outdoorMode: "aqi",
-        outdoorAqi: 220,
-        outdoorPm25: 0,
-        envelope: "average",
-        penetrationFactor: 0.8,
-        depositionRatePerHour: 0.25,
-        initialIndoorPm25: 80,
-        cleaners: [{ type: "commercial_medium", count: 1 }],
-        indoorSource: { type: "none", startMinute: 0, durationMinutes: 0, continuous: false },
-        durationMinutes: 180,
-        hoursPerDay: 12,
-        electricityRatePerKwh: 0.16
-      }
-    },
-    {
       id: "school-cr-classroom",
       title: "Public School Classroom",
       subtitle: "AQI 165, two DIY Corsi-Rosenthal boxes",
@@ -233,6 +216,28 @@
         durationMinutes: 180,
         hoursPerDay: 7,
         electricityRatePerKwh: 0.14
+      }
+    },
+    {
+      id: "wildfire-bedroom-hepa",
+      title: "Wildfire Smoke Emergency",
+      subtitle: "AQI 220, bedroom plus medium HEPA",
+      audience: "Families",
+      input: {
+        units: "imperial",
+        room: { length: 12, width: 10, height: 8 },
+        outdoorMode: "aqi",
+        outdoorAqi: 220,
+        outdoorPm25: 0,
+        envelope: "average",
+        penetrationFactor: 0.8,
+        depositionRatePerHour: 0.25,
+        initialIndoorPm25: 80,
+        cleaners: [{ type: "commercial_medium", count: 1 }],
+        indoorSource: { type: "none", startMinute: 0, durationMinutes: 0, continuous: false },
+        durationMinutes: 180,
+        hoursPerDay: 12,
+        electricityRatePerKwh: 0.16
       }
     },
     {
@@ -537,7 +542,7 @@
   }
 
   function defaultInput() {
-    return clone(STARTER_SCENARIOS[0].input);
+    return clone(STARTER_SCENARIOS.find((item) => item.id === DEFAULT_SCENARIO_ID).input);
   }
 
   function normalizeInput(input) {
@@ -846,6 +851,73 @@
     return null;
   }
 
+  // Start of the final stretch at or below target that lasts to the end of the window,
+  // or null if the window ends above it. Each segment is monotonic, so checking the
+  // segment ends is exact.
+  function sustainedTimeMinutes(solver, target) {
+    let c = solver.initialConcentration;
+    let since = c <= target ? 0 : null;
+    for (const segment of solver.segments) {
+      const ss = solver.steadyStateForRate(segment.rate);
+      const hours = (segment.end - segment.start) / 60;
+      const next = ss + ((c - ss) * Math.exp(-solver.lossRatePerHour * hours));
+      if (next > target) {
+        since = null;
+      } else if (c > target) {
+        const crossing = segment.start + ((Math.log((c - ss) / (target - ss)) / solver.lossRatePerHour) * 60);
+        since = roundTo(Math.min(crossing, segment.end), 6);
+      } else if (since === null) {
+        since = segment.start;
+      }
+      c = next;
+    }
+    return since;
+  }
+
+  function peakConcentration(solver, fromMinute) {
+    const start = fromMinute || 0;
+    let peak = { minute: start, pm25: solver.concentrationAt(start) };
+    for (const segment of solver.segments) {
+      if (segment.end <= start) {
+        continue;
+      }
+      const pm25 = solver.concentrationAt(segment.end);
+      if (pm25 > peak.pm25) {
+        peak = { minute: segment.end, pm25 };
+      }
+    }
+    return peak;
+  }
+
+  // Fewest boxes that, with any other planned purifiers, reach the clean-air target and
+  // keep the settled room at or below the Good threshold.
+  function corsiRosenthalPlan(n, volumeFt3) {
+    const plannedBoxes = n.cleaners
+      .filter((item) => item.type === "corsi_rosenthal")
+      .reduce((sum, item) => sum + item.count, 0);
+    const otherCfm = n.cleaners
+      .filter((item) => item.type !== "corsi_rosenthal")
+      .reduce((sum, item) => sum + (item.cfm * item.count), 0);
+    let boxesNeeded = null;
+    for (let count = 0; count <= MAX_RECOMMENDED_BOXES; count += 1) {
+      const cfm = otherCfm + (count * CR_BOX_MEASURED_SMOKE_CFM);
+      const solver = makeSolver(n, cfm);
+      const meetsTarget = (cfm * 60) / volumeFt3 >= CLEAN_ROOM_TARGET_EACH;
+      if (meetsTarget && solver.steadyStateForRate(solver.longTermSourceRate) <= GOOD_THRESHOLD_PM25) {
+        boxesNeeded = count;
+        break;
+      }
+    }
+    return {
+      boxesNeeded,
+      plannedBoxes,
+      otherCfm,
+      maxBoxes: MAX_RECOMMENDED_BOXES,
+      cfmPerBox: CR_BOX_MEASURED_SMOKE_CFM,
+      partsCost: boxesNeeded === null ? null : boxesNeeded * CLEANER_PRESETS.corsi_rosenthal.upfrontCost
+    };
+  }
+
   function seriesPoint(solverFiltered, solverUnfiltered, minute) {
     const filteredPm25 = solverFiltered.concentrationAt(minute);
     const unfilteredPm25 = solverUnfiltered.concentrationAt(minute);
@@ -886,6 +958,12 @@
     const steadyInfo = pm25ToAqi(steady);
     const endInfo = pm25ToAqi(end.filteredPm25);
     const unfilteredEndInfo = pm25ToAqi(end.unfilteredPm25);
+    const peak = peakConcentration(filtered);
+    const peakInfo = pm25ToAqi(peak.pm25);
+    const goodMinutes = crossingTimeMinutes(filtered, GOOD_THRESHOLD_PM25);
+    const sustainedGoodMinutes = sustainedTimeMinutes(filtered, GOOD_THRESHOLD_PM25);
+    const reboundsAboveGood = goodMinutes !== null
+      && (sustainedGoodMinutes === null || sustainedGoodMinutes - goodMinutes > 0.001);
     return {
       input: n,
       outdoor: {
@@ -948,8 +1026,18 @@
         unfilteredAqi: unfilteredEndInfo.aqi,
         unfilteredCategory: unfilteredEndInfo.category
       },
+      peak: {
+        minute: peak.minute,
+        pm25: peak.pm25,
+        aqi: peakInfo.aqi,
+        category: peakInfo.category
+      },
+      reboundPeak: reboundsAboveGood ? peakConcentration(filtered, goodMinutes) : null,
+      boxPlan: corsiRosenthalPlan(n, volumes.volumeFt3),
       times: {
-        goodMinutes: crossingTimeMinutes(filtered, GOOD_THRESHOLD_PM25),
+        goodMinutes,
+        sustainedGoodMinutes,
+        reboundsAboveGood,
         moderateMinutes: crossingTimeMinutes(filtered, MODERATE_THRESHOLD_PM25),
         unfilteredGoodMinutes: crossingTimeMinutes(unfiltered, GOOD_THRESHOLD_PM25),
         unfilteredModerateMinutes: crossingTimeMinutes(unfiltered, MODERATE_THRESHOLD_PM25)
@@ -959,10 +1047,127 @@
       series,
       assumptions: {
         massBalance: "Well-mixed single indoor volume with constant infiltration, deposition, filtration, and piecewise-constant indoor emission.",
-        cleanRoomTarget: "ASHRAE and EPA-inspired planning target of at least 5 equivalent clean-air changes per hour.",
+        cleanRoomTarget: "CDC and NIOSH suggest aiming for 5 or more air changes per hour of clean air. Using it for smoke is an AirSafe planning choice, not a safety guarantee.",
         penetrationFactor: n.penetrationFactor,
         depositionRatePerHour: n.depositionRatePerHour
       }
+    };
+  }
+
+  function durationText(minutes) {
+    if (minutes % 60 === 0) {
+      return minutes === 60 ? "1 hour" : `${minutes / 60} hours`;
+    }
+    return `${roundTo(minutes, 1)} minutes`;
+  }
+
+  function pmText(value) {
+    return `${roundTo(value, 1)} µg/m³`;
+  }
+
+  function roomAnswer(result, place) {
+    const steady = result.steadyState;
+    const settledBy = result.times.sustainedGoodMinutes;
+    const windowText = durationText(result.end.minute);
+    const worst = Math.max(result.end.filteredPm25, steady.pm25);
+    const level = worst > MODERATE_THRESHOLD_PM25 ? "bad" : "caution";
+    const rebound = result.times.reboundsAboveGood
+      ? `Fine smoke particles (PM2.5) ${result.times.goodMinutes === 0 ? "start in the Good range" : `reach the Good range at about minute ${Math.ceil(result.times.goodMinutes)}`}, then climb back to ${pmText(result.reboundPeak.pm25)} at minute ${roundTo(result.reboundPeak.minute, 0)}.`
+      : "";
+    if (settledBy !== null && steady.pm25 <= GOOD_THRESHOLD_PM25) {
+      if (settledBy === 0) {
+        return {
+          level: "good",
+          answer: "Yes.",
+          detail: `The model keeps fine smoke particles (PM2.5) in the EPA Good range, ${pmText(GOOD_THRESHOLD_PM25)} or less, for the full ${windowText}.`
+        };
+      }
+      const minutes = Math.ceil(settledBy);
+      if (rebound) {
+        return {
+          level: "caution",
+          answer: `Yes, after about ${minutes} minutes.`,
+          detail: `${rebound} They stay Good, ${pmText(GOOD_THRESHOLD_PM25)} or less, after about minute ${minutes}.`
+        };
+      }
+      const lead = result.fleet.totalCadrCfm > 0 ? ` Start the purifiers at least ${minutes} minutes before people use the ${place}.` : "";
+      return {
+        level: "good",
+        answer: `Yes, after about ${minutes} minutes.`,
+        detail: `Fine smoke particles (PM2.5) drop from ${pmText(result.initialIndoorPm25)} to the EPA Good range, ${pmText(GOOD_THRESHOLD_PM25)} or less, and stay there.${lead}`
+      };
+    }
+    if (settledBy !== null) {
+      return {
+        level,
+        answer: "Only for now.",
+        detail: `PM2.5 is in the Good range at ${windowText}, but it is climbing toward ${pmText(steady.pm25)} (${steady.category}). Add clean air before it gets there.`
+      };
+    }
+    if (steady.pm25 <= GOOD_THRESHOLD_PM25) {
+      return {
+        level,
+        answer: `Not within ${windowText}.`,
+        detail: `${rebound ? `${rebound} ` : ""}PM2.5 is still ${pmText(result.end.filteredPm25)} (${result.end.filteredCategory}) at the end of the run. Add clean air or stop the indoor source.`
+      };
+    }
+    return {
+      level,
+      answer: level === "bad" ? "No." : "Not fully.",
+      detail: `PM2.5 settles near ${pmText(steady.pm25)} (${steady.category}), above the EPA Good range of ${pmText(GOOD_THRESHOLD_PM25)} or less. Add clean air or use a smaller room.`
+    };
+  }
+
+  function boxAnswer(result, place) {
+    const plan = result.boxPlan;
+    if (plan.boxesNeeded === null) {
+      return {
+        count: null,
+        answer: `More than ${plan.maxBoxes}.`,
+        detail: "Boxes alone are not a practical fix here. Use a smaller room, seal gaps, or stop the indoor source."
+      };
+    }
+    if (plan.boxesNeeded === 0) {
+      return { count: 0, answer: "None.", detail: "The other purifiers in your plan already move enough clean air." };
+    }
+    const count = plan.boxesNeeded;
+    let status = `Your plan has ${plan.plannedBoxes}, so you are covered.`;
+    if (plan.plannedBoxes < count) {
+      status = `Your plan has ${plan.plannedBoxes}, so add ${count - plan.plannedBoxes}.`;
+    }
+    return {
+      count,
+      answer: `Build ${count}.`,
+      detail: `${status} ${count === 1 ? "One box" : `${count} boxes`}${plan.otherCfm > 0 ? " with your other purifiers" : ""} can clean this ${place}'s air at least ${CLEAN_ROOM_TARGET_EACH} times an hour, at about $${plan.partsCost} in parts.`
+    };
+  }
+
+  // Bands follow the 15 minute to 1 hour row of Washington State DOH guide 334-332.
+  function recessAnswer(result, place) {
+    const aqi = result.outdoor.aqi;
+    const lead = `Outdoor AQI is ${aqi} (${result.outdoor.category}).`;
+    if (aqi <= 50) {
+      return { level: "good", answer: "Yes.", detail: `${lead} No limits needed.` };
+    }
+    if (aqi <= 100) {
+      return { level: "good", answer: "Yes, with care.", detail: `${lead} Let children with asthma or other health conditions take it easier or stay inside.` };
+    }
+    if (aqi <= 150) {
+      return { level: "caution", answer: "Only gentle play.", detail: `${lead} Keep it to moderate activity, and move children with asthma or other health conditions inside if needed.` };
+    }
+    return { level: "bad", answer: "No, move it indoors.", detail: `${lead} Use a room with filtered air.${place === "classroom" ? " Your district's rules come first." : ""}` };
+  }
+
+  function plainAnswers(result, place) {
+    if (!result || !result.steadyState || !result.boxPlan) {
+      throw new Error("A simulation result is required for plain answers.");
+    }
+    const name = place === "classroom" ? "classroom" : "room";
+    return {
+      place: name,
+      room: roomAnswer(result, name),
+      boxes: boxAnswer(result, name),
+      recess: recessAnswer(result, name)
     };
   }
 
@@ -1278,12 +1483,19 @@
     return `${roundTo(minutes, 1)} minutes`;
   }
 
-  function exportMarkdownBrief(result) {
+  function exportMarkdownBrief(result, place) {
     if (!result || !result.room || !result.fleet) {
       throw new Error("A simulation result is required for a Markdown brief.");
     }
+    const answers = plainAnswers(result, place);
     const lines = [
       "# AirSafe clean-room action brief",
+      "",
+      "## Quick answers",
+      "",
+      `- Is this ${answers.place} OK? ${answers.room.answer} ${answers.room.detail}`,
+      `- How many Corsi-Rosenthal boxes? ${answers.boxes.answer} ${answers.boxes.detail}`,
+      `- Is outdoor ${answers.place === "classroom" ? "recess" : "play"} OK? ${answers.recess.answer} ${answers.recess.detail}`,
       "",
       "## Room and outdoor air",
       "",
@@ -1297,8 +1509,10 @@
       `- Equivalent clean-air changes: ${roundTo(result.fleet.equivalentAirChangesPerHour, 2)} per hour.`,
       `- Clean-room target of 5 or more: ${result.fleet.meetsCleanRoomTarget ? "met" : "not met"}.`,
       `- Indoor steady state: ${roundTo(result.steadyState.pm25, 1)} µg/m³, AQI ${result.steadyState.aqi}.`,
-      `- Time to Good at or below 9.0 µg/m³: ${formatMinutes(result.times.goodMinutes)}.`,
-      `- Time to Moderate at or below 35.4 µg/m³: ${formatMinutes(result.times.moderateMinutes)}.`,
+      `- Highest indoor PM2.5: ${roundTo(result.peak.pm25, 1)} µg/m³ at minute ${roundTo(result.peak.minute, 1)}.`,
+      `- First reaches Good, at or below 9.0 µg/m³: ${formatMinutes(result.times.goodMinutes)}.`,
+      `- Stays Good after: ${formatMinutes(result.times.sustainedGoodMinutes)}.`,
+      `- First reaches Moderate, at or below 35.4 µg/m³: ${formatMinutes(result.times.moderateMinutes)}.`,
       `- Reduction versus no filtration at ${result.end.minute} minutes: ${roundTo(result.percentReductionAtEnd, 1)}%.`,
       "",
       "## Immediate actions",
@@ -1518,6 +1732,8 @@
     GOOD_THRESHOLD_PM25,
     MODERATE_THRESHOLD_PM25,
     CLEAN_ROOM_TARGET_EACH,
+    CR_BOX_MEASURED_SMOKE_CFM,
+    DEFAULT_SCENARIO_ID,
     M3H_PER_CFM,
     CFM_PER_M3H,
     PM25_AQI_BREAKPOINTS,
@@ -1538,6 +1754,8 @@
     normalizeInput,
     validateInput,
     simulateRoom,
+    plainAnswers,
+    durationText,
     replacementCount,
     analyzeEconomics,
     compareCorsiRosenthalVsCommercial,
