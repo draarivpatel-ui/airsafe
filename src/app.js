@@ -816,16 +816,16 @@
     elements.resultNarrative.textContent = resultStatusNarrative(result);
     elements.steadyAqi.textContent = String(result.steadyState.aqi);
     elements.steadyCategory.textContent = result.steadyState.category;
-    elements.aqiCaption.textContent = "indoor AQI once settled";
+    elements.aqiCaption.textContent = `indoor AQI once settled${engine.aqiScaleNote(result.steadyState.aqi)}`;
     const token = pm25Token(result.steadyState.pm25);
     elements.aqiBadge.className = `aqi-badge category-${token}`;
-    elements.outdoorKpi.textContent = `AQI ${result.outdoor.aqi}`;
+    elements.outdoorKpi.textContent = `AQI ${result.outdoor.aqi}${engine.aqiScaleNote(result.outdoor.aqi)}`;
     elements.outdoorKpiSub.textContent = `${formatPm(result.outdoor.pm25)}, ${result.outdoor.category}`;
     elements.peakKpi.textContent = formatPm(result.peak.pm25);
     elements.peakKpiSub.textContent = `${result.peak.category}, ${result.peak.minute === 0 ? "at the start" : `at minute ${formatNumber(result.peak.minute, 0)}`}`;
     elements.endKpiLabel.textContent = `Indoor after ${windowText}`;
     elements.endKpi.textContent = formatPm(result.end.filteredPm25);
-    elements.endKpiSub.textContent = `AQI ${result.end.filteredAqi}, ${result.end.filteredCategory}`;
+    elements.endKpiSub.textContent = `AQI ${result.end.filteredAqi}${engine.aqiScaleNote(result.end.filteredAqi)}, ${result.end.filteredCategory}`;
     elements.timeGoodKpi.textContent = formatMinutes(result.times.sustainedGoodMinutes);
     elements.timeReachKpi.textContent = result.times.goodMinutes === null
       ? `Good is not reached in ${windowText}`
@@ -1112,11 +1112,11 @@
       card.appendChild(reduction);
       const outdoor = makeElement("div", "mask-stat");
       outdoor.appendChild(makeElement("strong", null, formatPm(row.outdoor.effectivePm25)));
-      outdoor.appendChild(makeElement("span", null, `outdoor equivalent AQI ${row.outdoor.effectiveAqi}`));
+      outdoor.appendChild(makeElement("span", null, `outdoor equivalent AQI ${row.outdoor.effectiveAqi}${engine.aqiScaleNote(row.outdoor.effectiveAqi)}`));
       card.appendChild(outdoor);
       const indoor = makeElement("div", "mask-stat");
       indoor.appendChild(makeElement("strong", null, formatPm(row.indoor.effectivePm25)));
-      indoor.appendChild(makeElement("span", null, `indoor equivalent AQI ${row.indoor.effectiveAqi} at minute ${result.end.minute}`));
+      indoor.appendChild(makeElement("span", null, `indoor equivalent AQI ${row.indoor.effectiveAqi}${engine.aqiScaleNote(row.indoor.effectiveAqi)} at minute ${result.end.minute}`));
       card.appendChild(indoor);
       card.appendChild(makeElement("p", null, row.note));
       elements.maskGrid.appendChild(card);

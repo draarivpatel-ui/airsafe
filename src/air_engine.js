@@ -16,6 +16,9 @@
   const GOOD_THRESHOLD_PM25 = 9.0;
   const MODERATE_THRESHOLD_PM25 = 35.4;
   const CLEAN_ROOM_TARGET_EACH = 5;
+  // The EPA AQI scale is defined from 0 through 500. Higher values are extrapolated
+  // for planning only and are labeled as beyond the scale wherever they are shown.
+  const EPA_AQI_SCALE_MAX = 500;
   // EPA measured 401 CFM in smoke for a four-filter box with a shroud. Box counts use
   // this lower figure, not the 450 and 600 CFM planning presets below.
   const CR_BOX_MEASURED_SMOKE_CFM = 401;
@@ -380,6 +383,7 @@
     return {
       aqi: rounded,
       aqiExact: exact,
+      beyondEpaScale: rounded > EPA_AQI_SCALE_MAX,
       concentrationInput: concentration,
       concentrationTruncated: truncated,
       category: bp.category,
@@ -408,6 +412,11 @@
       sensitiveGuidance: bp.sensitiveGuidance,
       breakpoint: clone(bp)
     };
+  }
+
+  // Inline disclosure appended wherever an AQI above the EPA 0-500 scale is shown.
+  function aqiScaleNote(aqi) {
+    return finiteNumber(aqi) && aqi > EPA_AQI_SCALE_MAX ? " (beyond the EPA 0-500 scale)" : "";
   }
 
   function cfmToM3h(cfm) {
@@ -1152,7 +1161,8 @@
   // Bands follow the 15 minute to 1 hour row of Washington State DOH guide 334-332.
   function recessAnswer(result, place) {
     const aqi = result.outdoor.aqi;
-    const lead = `Outdoor AQI is ${aqi} (${result.outdoor.category}).`;
+    const scaleWarning = aqi > EPA_AQI_SCALE_MAX ? " That value is beyond the EPA 0-500 scale." : "";
+    const lead = `Outdoor AQI is ${aqi} (${result.outdoor.category}).${scaleWarning}`;
     if (aqi <= 50) {
       return { level: "good", answer: "Yes.", detail: `${lead} No limits needed.` };
     }
@@ -1406,7 +1416,14 @@
       return "";
     }
     let text = String(value);
-    if (/^[=+\-@]/.test(text)) {
+    // Strict finite numbers stay numbers, including negatives like -42, so
+    // spreadsheets keep them numeric instead of text.
+    if (/^-?\d+(\.\d+)?$/.test(text) && Number.isFinite(Number(text))) {
+      return text;
+    }
+    // Neutralize every spreadsheet formula prefix, including ones hidden behind
+    // leading whitespace such as " =cmd" or a leading tab.
+    if (/^\s*[=+\-@\t\r\n]/.test(text)) {
       text = `'${text}`;
     }
     if (/[",\n\r]/.test(text)) {
@@ -1586,7 +1603,7 @@
         {
           title: "Room and outdoor air",
           items: [
-            `Outdoor PM2.5: ${roundTo(result.outdoor.pm25, 1)} µg/m³, AQI ${result.outdoor.aqi} (${result.outdoor.category}).`,
+            `Outdoor PM2.5: ${roundTo(result.outdoor.pm25, 1)} µg/m³, AQI ${result.outdoor.aqi}${aqiScaleNote(result.outdoor.aqi)} (${result.outdoor.category}).`,
             `Room volume: ${roundTo(result.room.volumeFt3, 1)} ft³ (${roundTo(result.room.volumeM3, 2)} m³).`,
             `Infiltration: ${roundTo(result.infiltration.ach, 2)} air changes per hour with penetration factor ${roundTo(result.infiltration.penetrationFactor, 2)}.`
           ]
@@ -1597,7 +1614,7 @@
             `Total clean-air delivery rate: ${roundTo(result.fleet.totalCadrCfm, 0)} CFM (${roundTo(result.fleet.totalCadrM3h, 1)} m³/h).`,
             `Equivalent clean-air changes: ${roundTo(result.fleet.equivalentAirChangesPerHour, 2)} per hour.`,
             `Clean-room target of 5 or more: ${result.fleet.meetsCleanRoomTarget ? "met" : "not met"}.`,
-            `Indoor steady state: ${roundTo(result.steadyState.pm25, 1)} µg/m³, AQI ${result.steadyState.aqi}.`,
+            `Indoor steady state: ${roundTo(result.steadyState.pm25, 1)} µg/m³, AQI ${result.steadyState.aqi}${aqiScaleNote(result.steadyState.aqi)}.`,
             `Highest indoor PM2.5: ${roundTo(result.peak.pm25, 1)} µg/m³ at minute ${roundTo(result.peak.minute, 1)}.`,
             `First reaches Good, at or below 9.0 µg/m³: ${formatMinutes(result.times.goodMinutes)}.`,
             `Stays Good after: ${formatMinutes(result.times.sustainedGoodMinutes)}.`,
@@ -1845,6 +1862,7 @@
     GOOD_THRESHOLD_PM25,
     MODERATE_THRESHOLD_PM25,
     CLEAN_ROOM_TARGET_EACH,
+    EPA_AQI_SCALE_MAX,
     CR_BOX_MEASURED_SMOKE_CFM,
     DEFAULT_SCENARIO_ID,
     M3H_PER_CFM,
@@ -1858,6 +1876,7 @@
     truncatePm25,
     pm25ToAqi,
     aqiToPm25,
+    aqiScaleNote,
     cfmToM3h,
     m3hToCfm,
     feetToMeters,

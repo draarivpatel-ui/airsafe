@@ -134,12 +134,16 @@ test("service worker only clears this app's cache family", () => {
   assert.match(sw, /name\.indexOf\(CACHE_PREFIX\)\s*===\s*0/);
 });
 
-test("service worker uses network-first updates with cache and index fallbacks", () => {
+test("service worker uses network-first updates with scoped cache and index fallbacks", () => {
   const sw = readProjectFile("sw.js");
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v6"/);
   assert.match(sw, /fetch\(request\)\.then/);
-  assert.match(sw, /\.catch\(\(\) => caches\.match\(request\)/);
   assert.match(sw, /request\.mode === "navigate"/);
-  assert.match(sw, /caches\.match\("\.\/index\.html"\)/);
+  assert.match(sw, /cache\.match\(request, \{ ignoreSearch: true \}\)/);
+  assert.match(sw, /cache\.match\("\.\/index\.html", \{ ignoreSearch: true \}\)/);
+  // Every cache read is scoped to the named cache; origin-wide caches.match is gone.
+  assert.doesNotMatch(sw, /caches\.match\(/);
+  assert.match(sw, /caches\.open\(CACHE_NAME\)/);
 });
 
 for (const asset of ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/app.js"]) {
@@ -154,6 +158,33 @@ test("CSS includes explicit hidden, dark theme, print, and small-screen rules", 
   assert.match(css, /\[data-theme="dark"\]/);
   assert.match(css, /@media print/);
   assert.match(css, /@media \(max-width: 430px\)/);
+});
+
+test("mobile coarse-pointer CSS lifts every interactive target to at least 44px", () => {
+  const css = readProjectFile("styles.css");
+  const block = css.match(/@media \(max-width: 640px\) and \(pointer: coarse\) \{([\s\S]*?)\n\}/);
+  assert.ok(block, "styles.css needs a (max-width: 640px) and (pointer: coarse) block");
+  const body = block[1];
+  for (const selector of [
+    ".skip-link",
+    ".button",
+    ".text-button",
+    ".scenario-button",
+    ".segmented-control label",
+    ".field input",
+    ".fleet-row select",
+    ".remove-cleaner",
+    ".file-restore",
+    "summary",
+    ".check-row",
+    ".method-copy a"
+  ]) {
+    assert.ok(body.includes(selector), `mobile block missing ${selector}`);
+  }
+  const lifts = body.match(/min-(?:height|width): 44px/g) || [];
+  assert.ok(lifts.length >= 12, `expected at least 12 44px lifts, found ${lifts.length}`);
+  // Sizes and padding only: no color or background changes, so contrast cannot regress.
+  assert.doesNotMatch(body, /color:|background/);
 });
 
 test("HTML includes skip link, live region, labels, and no static external resources", () => {
@@ -305,6 +336,30 @@ test("hazardous extrapolation beyond AQI 500 follows the final EPA segment slope
   assertClose(high.aqiExact, 648.6026026026027, 1e-9);
   const inverse = engine.aqiToPm25(600);
   assertClose(inverse.pm25, 375.6010050251256, 1e-9);
+});
+
+test("AQI above 500 is flagged as beyond the EPA 0-500 scale without changing the math", () => {
+  assert.equal(engine.EPA_AQI_SCALE_MAX, 500);
+  const high = engine.pm25ToAqi(400);
+  assert.equal(high.aqi, 649);
+  assert.equal(high.beyondEpaScale, true);
+  const atScale = engine.pm25ToAqi(325.4);
+  assert.equal(atScale.aqi, 500);
+  assert.equal(atScale.beyondEpaScale, false);
+  assert.equal(engine.pm25ToAqi(9).beyondEpaScale, false);
+  assert.equal(engine.aqiScaleNote(649), " (beyond the EPA 0-500 scale)");
+  assert.equal(engine.aqiScaleNote(500), "");
+  assert.equal(engine.aqiScaleNote(42), "");
+});
+
+test("plain answers and exported briefs disclose when the AQI exceeds 500", () => {
+  const result = engine.simulateRoom({ ...engine.defaultInput(), outdoorAqi: 600 });
+  assert.equal(result.outdoor.aqi, 600);
+  assert.match(engine.plainAnswers(result, "classroom").recess.detail, /beyond the EPA 0-500 scale/);
+  assert.match(engine.exportMarkdownBrief(result, "classroom"), /beyond the EPA 0-500 scale/);
+  const normal = engine.simulateRoom({ ...engine.defaultInput(), outdoorAqi: 165 });
+  assert.doesNotMatch(engine.plainAnswers(normal, "classroom").recess.detail, /beyond the EPA 0-500 scale/);
+  assert.doesNotMatch(engine.exportMarkdownBrief(normal, "classroom"), /beyond the EPA 0-500 scale/);
 });
 
 test("AQI converters reject negative and nonfinite input", () => {
@@ -701,6 +756,35 @@ test("CSV escaping neutralizes spreadsheet formula injection", () => {
   assert.equal(engine.csvEscape(null), "");
 });
 
+test("CSV escaping preserves strict finite numbers including negatives", () => {
+  assert.equal(engine.csvEscape(-42), "-42");
+  assert.equal(engine.csvEscape(42), "42");
+  assert.equal(engine.csvEscape(-3.5), "-3.5");
+  assert.equal(engine.csvEscape(0.16), "0.16");
+  assert.equal(engine.csvEscape("0"), "0");
+  assert.equal(engine.csvEscape("3.14"), "3.14");
+  assert.equal(engine.csvEscape("-42"), "-42");
+  assert.equal(engine.csvEscape("-0.5"), "-0.5");
+});
+
+test("CSV escaping neutralizes formula prefixes hidden behind leading whitespace", () => {
+  const bypasses = [" =cmd", "\t=1+1", "  +2+2", "\r=3", "\n=4", " -5+1", "  @SUM(1,2)", "\t-3+1", "  -42"];
+  for (const value of bypasses) {
+    const escaped = engine.csvEscape(value);
+    const unwrapped = escaped.startsWith('"') && escaped.endsWith('"') ? escaped.slice(1, -1) : escaped;
+    assert.equal(unwrapped.startsWith("'"), true, JSON.stringify(value));
+  }
+  // A leading tab, carriage return, or newline is itself a formula prefix.
+  for (const value of ["\tcmd", "\rcmd", "\ncmd"]) {
+    const escaped = engine.csvEscape(value);
+    const unwrapped = escaped.startsWith('"') && escaped.endsWith('"') ? escaped.slice(1, -1) : escaped;
+    assert.equal(unwrapped.startsWith("'"), true, JSON.stringify(value));
+  }
+  // Plain text and strict finite numbers are untouched.
+  assert.equal(engine.csvEscape("plain"), "plain");
+  assert.equal(engine.csvEscape("-42"), "-42");
+});
+
 test("time-series CSV has header, 181 data rows, and rounded numeric values", () => {
   const result = simulate({ cleaners: [{ type: "commercial_small", count: 1 }] });
   const csv = engine.exportTimeSeriesCsv(result);
@@ -1064,6 +1148,28 @@ test("app opens on the classroom with three plain answers", () => {
   assert.deepEqual(engine.defaultInput(), engine.getScenario(engine.DEFAULT_SCENARIO_ID).input);
 });
 
+test("app labels a displayed AQI above 500 as beyond the EPA 0-500 scale", () => {
+  const withinScale = bootApp();
+  assert.equal(withinScale.nodes.outdoorKpi.textContent, "AQI 165");
+  assert.equal(withinScale.nodes.aqiCaption.textContent.includes("beyond the EPA 0-500 scale"), false);
+  // An outdoor AQI above the scale is labeled where it is displayed.
+  const input = { ...engine.defaultInput(), outdoorAqi: 600 };
+  const saved = { "airsafe-state-v2": engine.exportSnapshot(input, { selectedScenario: null, theme: null }) };
+  const beyondScale = bootApp(saved);
+  assert.equal(beyondScale.nodes.outdoorKpi.textContent, "AQI 600 (beyond the EPA 0-500 scale)");
+  // A plan whose settled indoor AQI also exceeds 500 labels the badge and KPIs.
+  const smoky = {
+    ...engine.defaultInput(),
+    outdoorAqi: 600,
+    cleaners: [],
+    indoorSource: { type: "custom", rateUgPerHour: 1000000, startMinute: 0, durationMinutes: 0, continuous: true }
+  };
+  const smokySaved = { "airsafe-state-v2": engine.exportSnapshot(smoky, { selectedScenario: null, theme: null }) };
+  const smokyApp = bootApp(smokySaved);
+  assert.match(smokyApp.nodes.aqiCaption.textContent, /beyond the EPA 0-500 scale/);
+  assert.match(smokyApp.nodes.endKpiSub.textContent, /beyond the EPA 0-500 scale/);
+});
+
 test("activating a starter scenario updates its state in place and keeps keyboard focus", () => {
   const { nodes, choose, pressed, document } = bootApp();
   const target = nodes.scenarioList.childNodes.find((button) => button.dataset.scenario === "wildfire-bedroom-hepa");
@@ -1253,6 +1359,226 @@ test("service worker activation deletes only older airsafe caches", async () => 
   handlers.activate({ waitUntil: (promise) => { pending = promise; } });
   await pending;
   assert.deepEqual(deleted, ["airsafe-v1", "airsafe-v2", "airsafe-v3"]);
+});
+
+// Loads the real sw.js in a vm against a fake Cache Storage that records every
+// call. The origin-wide caches.match() throws, so any unscoped read fails loudly.
+// putGate, when given, holds every cache put until the test releases it.
+function bootServiceWorker({ fetchImpl, presetCaches = {}, putGate = null } = {}) {
+  const handlers = {};
+  const calls = { open: [], match: [], put: [], addAll: [], delete: [], skipWaiting: 0, claim: 0 };
+  const stores = new Map();
+  const storeFor = (name) => {
+    if (!stores.has(name)) {
+      stores.set(name, new Map());
+    }
+    return stores.get(name);
+  };
+  for (const [name, entries] of Object.entries(presetCaches)) {
+    for (const [key, value] of Object.entries(entries)) {
+      storeFor(name).set(key, value);
+    }
+  }
+  const keyOf = (request) => String(request && request.url !== undefined ? request.url : request);
+  const stripSearch = (url) => {
+    try {
+      const parsed = new URL(url, "https://airsafe.test/");
+      parsed.search = "";
+      return parsed.href;
+    } catch (error) {
+      return url;
+    }
+  };
+  const cacheFor = (name) => ({
+    match: async (request, options) => {
+      calls.match.push({ cache: name, key: keyOf(request), options });
+      const store = storeFor(name);
+      if (options && options.ignoreSearch === true) {
+        const wanted = stripSearch(keyOf(request));
+        for (const [key, value] of store) {
+          if (stripSearch(key) === wanted) {
+            return value;
+          }
+        }
+        return null;
+      }
+      const key = keyOf(request);
+      return store.has(key) ? store.get(key) : null;
+    },
+    put: async (request, response) => {
+      if (putGate) {
+        await putGate;
+      }
+      calls.put.push({ cache: name, key: keyOf(request) });
+      storeFor(name).set(keyOf(request), response);
+      return undefined;
+    },
+    addAll: async (assets) => {
+      calls.addAll.push({ cache: name, assets: [...assets] });
+      const store = storeFor(name);
+      for (const asset of assets) {
+        store.set(new URL(asset, "https://airsafe.test/").href, `cached:${asset}`);
+      }
+      return undefined;
+    }
+  });
+  const caches = {
+    open: async (name) => {
+      calls.open.push(name);
+      return cacheFor(name);
+    },
+    keys: async () => [...stores.keys()],
+    delete: async (name) => {
+      calls.delete.push(name);
+      return stores.delete(name);
+    },
+    match: () => {
+      throw new Error("origin-wide caches.match() is not allowed");
+    }
+  };
+  const self = {
+    addEventListener: (type, handler) => {
+      handlers[type] = handler;
+    },
+    skipWaiting: () => {
+      calls.skipWaiting += 1;
+      return Promise.resolve();
+    },
+    clients: {
+      claim: () => {
+        calls.claim += 1;
+        return Promise.resolve();
+      }
+    },
+    location: { origin: "https://airsafe.test" }
+  };
+  vm.runInNewContext(readProjectFile("sw.js"), {
+    self,
+    caches,
+    URL,
+    Response: { error: () => ({ type: "error" }) },
+    fetch: fetchImpl || (() => Promise.reject(new Error("offline")))
+  });
+  return { handlers, calls, stores };
+}
+
+function fetchEvent(request) {
+  const event = {
+    request,
+    waitUntilCalls: [],
+    respondWithPromise: null,
+    waitUntil(promise) {
+      this.waitUntilCalls.push(promise);
+    },
+    respondWith(promise) {
+      this.respondWithPromise = promise;
+    }
+  };
+  return event;
+}
+
+test("service worker install pre-caches the shell into airsafe-v6 and skips waiting", async () => {
+  const { handlers, calls } = bootServiceWorker();
+  const event = { waitUntilCalls: [], waitUntil(promise) { this.waitUntilCalls.push(promise); } };
+  handlers.install(event);
+  // waitUntil is registered synchronously during dispatch.
+  assert.equal(event.waitUntilCalls.length, 1);
+  await event.waitUntilCalls[0];
+  assert.deepEqual(calls.open, ["airsafe-v6"]);
+  assert.equal(calls.addAll.length, 1);
+  assert.deepEqual(calls.addAll[0].assets, ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/app.js"]);
+  assert.equal(calls.skipWaiting, 1);
+});
+
+test("service worker fetch registers waitUntil synchronously and it covers the cache put", async () => {
+  let releasePut;
+  const putGate = new Promise((resolve) => {
+    releasePut = resolve;
+  });
+  const copy = { body: "copy" };
+  const response = { ok: true, clone: () => copy };
+  const { handlers, calls } = bootServiceWorker({
+    fetchImpl: () => Promise.resolve(response),
+    putGate
+  });
+  const event = fetchEvent({ method: "GET", url: "https://airsafe.test/styles.css", mode: "same-origin" });
+  handlers.fetch(event);
+  // Both waitUntil and respondWith are registered during dispatch, before any await.
+  assert.equal(event.waitUntilCalls.length, 1);
+  assert.ok(event.respondWithPromise);
+  let writeFinished = false;
+  event.waitUntilCalls[0].then(() => {
+    writeFinished = true;
+  });
+  assert.equal(await event.respondWithPromise, response);
+  // The response is returned while the gated cache put is still pending, and the
+  // waitUntil promise has not resolved: it is tracking the write, not fire-and-forget.
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.put.length, 0);
+  assert.equal(writeFinished, false);
+  releasePut();
+  await event.waitUntilCalls[0];
+  assert.equal(writeFinished, true);
+  assert.deepEqual(calls.put, [{ cache: "airsafe-v6", key: "https://airsafe.test/styles.css" }]);
+});
+
+test("service worker offline reads stay scoped to airsafe-v6 with ignoreSearch", async () => {
+  const { handlers, calls } = bootServiceWorker({
+    fetchImpl: () => Promise.reject(new Error("offline")),
+    presetCaches: {
+      "airsafe-v6": { "https://airsafe.test/index.html": "cached-index" },
+      "other-app-v1": { "https://airsafe.test/index.html": "other-app-index" }
+    }
+  });
+  const event = fetchEvent({ method: "GET", url: "https://airsafe.test/index.html?v=2", mode: "navigate" });
+  handlers.fetch(event);
+  assert.equal(event.waitUntilCalls.length, 1);
+  // The query-string variation matches the cached shell only because ignoreSearch
+  // is set, and only inside airsafe-v6, never the other app's cache.
+  assert.equal(await event.respondWithPromise, "cached-index");
+  assert.equal(calls.match.length, 1);
+  assert.equal(calls.match[0].cache, "airsafe-v6");
+  // The options object comes from the worker realm, so compare it by value.
+  assert.equal(JSON.stringify(calls.match[0].options), '{"ignoreSearch":true}');
+  await event.waitUntilCalls[0];
+});
+
+test("service worker offline fallback serves the cached index only for navigations", async () => {
+  const boot = () => bootServiceWorker({
+    fetchImpl: () => Promise.reject(new Error("offline")),
+    presetCaches: { "airsafe-v6": { "https://airsafe.test/index.html": "cached-index" } }
+  });
+  const nav = boot();
+  const navEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/some/page", mode: "navigate" });
+  nav.handlers.fetch(navEvent);
+  assert.equal(await navEvent.respondWithPromise, "cached-index");
+  assert.deepEqual(nav.calls.match.map((entry) => entry.key), ["https://airsafe.test/some/page", "./index.html"]);
+  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v6" && entry.options.ignoreSearch === true));
+  const sub = boot();
+  const subEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/missing.js", mode: "same-origin" });
+  sub.handlers.fetch(subEvent);
+  assert.deepEqual(await subEvent.respondWithPromise, { type: "error" });
+  assert.deepEqual(sub.calls.match.map((entry) => entry.key), ["https://airsafe.test/missing.js"]);
+});
+
+test("service worker ignores non-GET and cross-origin requests", () => {
+  const { handlers, calls } = bootServiceWorker();
+  let responded = false;
+  const event = fetchEvent({ method: "POST", url: "https://airsafe.test/x", mode: "same-origin" });
+  event.respondWith = () => {
+    responded = true;
+  };
+  handlers.fetch(event);
+  const cross = fetchEvent({ method: "GET", url: "https://other.example/x", mode: "cors" });
+  cross.respondWith = () => {
+    responded = true;
+  };
+  handlers.fetch(cross);
+  assert.equal(responded, false);
+  assert.equal(event.waitUntilCalls.length, 0);
+  assert.equal(cross.waitUntilCalls.length, 0);
+  assert.deepEqual(calls.open, []);
+  assert.deepEqual(calls.match, []);
 });
 
 test("README names unihacks, links its sources, and labels assumptions", () => {

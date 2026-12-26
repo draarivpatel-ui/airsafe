@@ -777,7 +777,7 @@ h3 {
 .advanced-settings summary {
   cursor: pointer;
   font-weight: 760;
-  /* Keeps each disclosure target 24 px tall on small phones, where the page font drops to 15 px. */
+  /* Compact line height; the coarse-pointer media query below lifts the whole target to 44 px. */
   line-height: 24px;
 }
 
@@ -1501,6 +1501,76 @@ h3 {
 
   .aqi-number {
     font-size: 2.1rem;
+  }
+}
+
+/* Phones with a coarse pointer: every interactive target stays at least 44 px
+   tall and wide (WCAG 2.5.5). Sizes and padding only, so no color contrast
+   changes and no horizontal overflow at 390x844. Wrapping labels carry the
+   checkbox, radio, and file inputs, so their rows grow instead of the inputs. */
+@media (max-width: 640px) and (pointer: coarse) {
+  .skip-link {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .text-button {
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .scenario-button {
+    min-height: 44px;
+  }
+
+  .segmented-control label {
+    min-height: 44px;
+  }
+
+  .field input,
+  .field select,
+  .fleet-row input,
+  .fleet-row select {
+    min-height: 44px;
+  }
+
+  .remove-cleaner {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .file-restore {
+    min-height: 44px;
+  }
+
+  .tech-panel summary,
+  .advanced-settings summary {
+    min-height: 44px;
+    padding-block: 10px;
+  }
+
+  .check-row {
+    min-height: 44px;
+    align-items: center;
+  }
+
+  .check-row input {
+    width: 22px;
+    height: 22px;
+    margin-top: 0;
+  }
+
+  /* Inline links keep their line flow; vertical padding grows the tap area. */
+  .method-copy a {
+    padding-block: 14px;
   }
 }
 

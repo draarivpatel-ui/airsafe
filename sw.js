@@ -1,7 +1,7 @@
 "use strict";
 
 const CACHE_PREFIX = "airsafe-";
-const CACHE_NAME = "airsafe-v5";
+const CACHE_NAME = "airsafe-v6";
 const ASSETS = [
   "./index.html",
   "./styles.css",
@@ -41,21 +41,39 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) {
     return;
   }
+  // The cache write finishes only after fetch resolves, so its promise is created
+  // here and handed to waitUntil synchronously during dispatch. Registering it
+  // later, inside a .then(), would let the worker stop before the write lands.
+  let finishCacheWrite = () => {};
+  const cacheWrite = new Promise((resolve) => {
+    finishCacheWrite = resolve;
+  });
+  event.waitUntil(cacheWrite);
   event.respondWith(
     fetch(request).then((response) => {
       if (response && response.ok) {
         const copy = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        caches.open(CACHE_NAME)
+          .then((cache) => cache.put(request, copy))
+          .then(finishCacheWrite, finishCacheWrite);
+      } else {
+        finishCacheWrite();
       }
       return response;
-    }).catch(() => caches.match(request).then((cached) => {
-      if (cached) {
-        return cached;
-      }
-      if (request.mode === "navigate") {
-        return caches.match("./index.html");
-      }
-      return Response.error();
-    }))
+    }).catch(() => {
+      finishCacheWrite();
+      return caches.open(CACHE_NAME)
+        .then((cache) => cache.match(request, { ignoreSearch: true }))
+        .then((cached) => {
+          if (cached) {
+            return cached;
+          }
+          if (request.mode === "navigate") {
+            return caches.open(CACHE_NAME)
+              .then((cache) => cache.match("./index.html", { ignoreSearch: true }));
+          }
+          return Response.error();
+        });
+    })
   );
 });

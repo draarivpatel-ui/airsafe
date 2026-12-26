@@ -34,7 +34,7 @@ For local HTTP opening, run any simple static server in this folder. One zero-de
 python3 -m http.server 8765 --bind 127.0.0.1
 ```
 
-Then open the local server address shown by Python. When served over HTTP, `sw.js` caches the app for repeat offline visits.
+Then open the local server address shown by Python. When served over HTTP, `sw.js` caches the app shell in the versioned `airsafe-v6` cache for repeat offline visits, reading and writing only that named cache.
 
 ## Testing
 
@@ -54,7 +54,7 @@ Syntax checks:
 npm run check
 ```
 
-The tests use only the built-in Node test runner. There are no dependencies to install.
+The tests use only the built-in Node test runner. There are no dependencies to install. The suite currently runs 146 tests, all passing, and `npm run check` syntax-checks all 4 JavaScript files (engine, app, service worker, and tests).
 
 ## Model summary
 
