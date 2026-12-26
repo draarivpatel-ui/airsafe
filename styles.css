@@ -7,8 +7,8 @@
   --text: #132624;
   --muted: #486661;
   --subtle: #637b76;
-  --border: #bfd1cd;
-  --border-strong: #8ea9a3;
+  --border: #64807a;
+  --border-strong: #526963;
   --primary: #0b6b63;
   --primary-strong: #074d48;
   --primary-soft: #d8eeeb;
@@ -44,8 +44,8 @@
   --text: #eef7f5;
   --muted: #b8cbc7;
   --subtle: #9db5b0;
-  --border: #36514d;
-  --border-strong: #55736d;
+  --border: #64867f;
+  --border-strong: #7aa099;
   --primary: #63c7bc;
   --primary-strong: #9be0d8;
   --primary-soft: #173f3b;
@@ -307,10 +307,11 @@ h3 {
 }
 
 .honesty-notice {
+  grid-column: 1 / -1;
   display: flex;
   gap: 0.65rem;
   align-items: flex-start;
-  margin: 0.5rem 0 1rem;
+  margin: 0.5rem 0 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
@@ -869,12 +870,12 @@ h3 {
 }
 
 .aqi-badge.category-good {
-  border-color: #4f9b70;
+  border-color: #2e704c;
   background: var(--success-soft);
 }
 
 .aqi-badge.category-moderate {
-  border-color: #a98722;
+  border-color: #a3831f;
   background: var(--warning-soft);
 }
 
@@ -893,6 +894,16 @@ h3 {
 .aqi-badge.category-error {
   border-color: var(--danger);
   background: var(--danger-soft);
+}
+
+/* Dark soft backgrounds are deep, so the badge borders lighten to keep 3:1. */
+[data-theme="dark"] .aqi-badge.category-good {
+  border-color: #5aa87c;
+}
+
+[data-theme="dark"] .aqi-badge.category-very-unhealthy,
+[data-theme="dark"] .aqi-badge.category-hazardous {
+  border-color: #c07fae;
 }
 
 .kpi-grid {
@@ -1312,6 +1323,50 @@ h3 {
   .aqi-badge {
     width: 100%;
     min-width: 0;
+  }
+}
+
+/* Phones: the three plain answers stay on top and the limitations notice follows them. */
+@media (max-width: 760px) {
+  .answers-panel {
+    order: 0;
+  }
+
+  .honesty-notice {
+    order: 1;
+  }
+
+  .result-hero {
+    order: 2;
+  }
+
+  .planner-panel {
+    order: 3;
+  }
+
+  .kpi-grid,
+  .tech-panel {
+    order: 4;
+  }
+
+  .chart-panel {
+    order: 5;
+  }
+
+  .economics-panel {
+    order: 6;
+  }
+
+  .masks-panel {
+    order: 7;
+  }
+
+  .checklist-panel {
+    order: 8;
+  }
+
+  .method-panel {
+    order: 9;
   }
 }
 

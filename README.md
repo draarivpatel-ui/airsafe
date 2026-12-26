@@ -4,6 +4,10 @@ AirSafe helps a teacher or principal on a smoky day. It answers three questions 
 
 It runs as plain HTML, CSS, and JavaScript with zero npm dependencies, zero external fonts, zero external images, zero analytics, and no network service of its own. It can be opened directly as a file or served over local HTTP.
 
+- [Live Demo](https://aariv.xyz/airsafe/)
+- [Public Repo](https://github.com/draarivpatel-ui/airsafe)
+- [Demo Video](https://youtu.be/6IlhOkICyO4)
+
 ## What it does
 
 - Opens on a classroom with an outdoor AQI of 165 and puts the three answers at the top of the results.

@@ -1,7 +1,7 @@
 "use strict";
 
 const CACHE_PREFIX = "airsafe-";
-const CACHE_NAME = "airsafe-v4";
+const CACHE_NAME = "airsafe-v5";
 const ASSETS = [
   "./index.html",
   "./styles.css",
