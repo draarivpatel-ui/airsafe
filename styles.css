@@ -1504,11 +1504,11 @@ h3 {
   }
 }
 
-/* Phones with a coarse pointer: every interactive target stays at least 44 px
+/* Narrow viewports and coarse pointers: every interactive target stays at least 44 px
    tall and wide (WCAG 2.5.5). Sizes and padding only, so no color contrast
    changes and no horizontal overflow at 390x844. Wrapping labels carry the
    checkbox, radio, and file inputs, so their rows grow instead of the inputs. */
-@media (max-width: 640px) and (pointer: coarse) {
+@media (max-width: 640px), (pointer: coarse) {
   .skip-link {
     min-height: 44px;
     display: inline-flex;

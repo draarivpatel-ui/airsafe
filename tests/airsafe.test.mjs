@@ -160,10 +160,10 @@ test("CSS includes explicit hidden, dark theme, print, and small-screen rules", 
   assert.match(css, /@media \(max-width: 430px\)/);
 });
 
-test("mobile coarse-pointer CSS lifts every interactive target to at least 44px", () => {
+test("mobile and coarse-pointer CSS lifts every interactive target to at least 44px", () => {
   const css = readProjectFile("styles.css");
-  const block = css.match(/@media \(max-width: 640px\) and \(pointer: coarse\) \{([\s\S]*?)\n\}/);
-  assert.ok(block, "styles.css needs a (max-width: 640px) and (pointer: coarse) block");
+  const block = css.match(/@media \(max-width: 640px\), \(pointer: coarse\) \{([\s\S]*?)\n\}/);
+  assert.ok(block, "styles.css needs a (max-width: 640px), (pointer: coarse) block");
   const body = block[1];
   for (const selector of [
     ".skip-link",
