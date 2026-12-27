@@ -43,8 +43,11 @@
     addCleanerButton: document.getElementById("addCleanerButton"),
     hoursPerDay: document.getElementById("hoursPerDay"),
     electricityRate: document.getElementById("electricityRate"),
+    fleetRoomCount: document.getElementById("fleetRoomCount"),
+    fleetBudgetCap: document.getElementById("fleetBudgetCap"),
     downloadTimeCsvButton: document.getElementById("downloadTimeCsvButton"),
     downloadCostCsvButton: document.getElementById("downloadCostCsvButton"),
+    downloadFleetCsvButton: document.getElementById("downloadFleetCsvButton"),
     copyMarkdownButton: document.getElementById("copyMarkdownButton"),
     copyRoomLinkButton: document.getElementById("copyRoomLinkButton"),
     downloadJsonButton: document.getElementById("downloadJsonButton"),
@@ -88,6 +91,10 @@
     costChart: document.getElementById("costChart"),
     costAssumptionNote: document.getElementById("costAssumptionNote"),
     savingsGrid: document.getElementById("savingsGrid"),
+    fleetChart: document.getElementById("fleetChart"),
+    fleetSummaryGrid: document.getElementById("fleetSummaryGrid"),
+    fleetBudgetNote: document.getElementById("fleetBudgetNote"),
+    fleetRolloutNote: document.getElementById("fleetRolloutNote"),
     maskGrid: document.getElementById("maskGrid"),
     buildChecklist: document.getElementById("buildChecklist"),
     healthGuidanceText: document.getElementById("healthGuidanceText"),
@@ -97,12 +104,15 @@
   let state = {
     input: engine.defaultInput(),
     activeScenario: engine.DEFAULT_SCENARIO_ID,
-    theme: null
+    theme: null,
+    fleetRoomCount: engine.FLEET_ROOM_COUNT_DEFAULT,
+    fleetBudgetCap: 0
   };
   // "classroom" while the plan came from the classroom scenario, including edits to it.
   let place = "classroom";
   let currentResult = null;
   let currentComparison = null;
+  let currentFleetPlan = null;
 
   function clone(value) {
     return JSON.parse(JSON.stringify(value));
@@ -426,6 +436,8 @@
     elements.sourceContinuous.checked = source.continuous === true;
     setInputValue(elements.hoursPerDay, input.hoursPerDay);
     setInputValue(elements.electricityRate, input.electricityRatePerKwh);
+    setInputValue(elements.fleetRoomCount, state.fleetRoomCount);
+    setInputValue(elements.fleetBudgetCap, state.fleetBudgetCap);
     syncConditionalControls();
   }
 
@@ -705,6 +717,16 @@
       markManualEdit();
       updateModel();
     });
+    elements.fleetRoomCount.addEventListener("input", () => {
+      const value = asInputNumber(elements.fleetRoomCount.value);
+      state.fleetRoomCount = Number.isFinite(value) ? Math.min(engine.FLEET_ROOM_COUNT_MAX, Math.max(engine.FLEET_ROOM_COUNT_MIN, Math.floor(value))) : engine.FLEET_ROOM_COUNT_DEFAULT;
+      updateModel();
+    });
+    elements.fleetBudgetCap.addEventListener("input", () => {
+      const value = asInputNumber(elements.fleetBudgetCap.value);
+      state.fleetBudgetCap = Number.isFinite(value) && value > 0 ? value : 0;
+      updateModel();
+    });
   }
 
   function handleFleetControl(event) {
@@ -841,6 +863,15 @@
       }
     } catch (error) {
       // The core brief still prints even if the schedule cannot be computed.
+    }
+    // v8: append the multi-room fleet rollout and budget summary.
+    try {
+      if (currentFleetPlan) {
+        const fleetContent = engine.fleetRolloutPrintContent(currentFleetPlan);
+        appendPrintSection(fleetContent.title, fleetContent.items);
+      }
+    } catch (error) {
+      // The core brief still prints even if the fleet summary cannot be computed.
     }
   }
 
@@ -1138,6 +1169,150 @@
     }
   }
 
+  function renderFleetSummary(plan) {
+    clearNode(elements.fleetSummaryGrid);
+    const cards = [
+      {
+        title: plan.diy.label,
+        big: formatMoney(plan.diy.fleetTotalCost),
+        lines: [
+          `${plan.diy.unitsPerRoom} ${plan.diy.unitLabel} per room, ${plan.diy.totalUnits} total across ${plan.roomCount} ${plan.roomCount === 1 ? "room" : "rooms"}.`,
+          `Upfront ${formatMoney(plan.diy.fleetUpfront)}, filters ${formatMoney(plan.diy.perRoomFilterCost * plan.roomCount)}, electricity ${formatMoney(plan.diy.perRoomElectricityCost * plan.roomCount)} over 5 years.`,
+          `${formatMoney(plan.diy.perRoomCost)} per room over 5 years.`
+        ],
+        className: "fleet-card-diy"
+      },
+      {
+        title: plan.commercial.label,
+        big: formatMoney(plan.commercial.fleetTotalCost),
+        lines: [
+          `${plan.commercial.unitsPerRoom} ${plan.commercial.unitLabel} per room, ${plan.commercial.totalUnits} total across ${plan.roomCount} ${plan.roomCount === 1 ? "room" : "rooms"}.`,
+          `Upfront ${formatMoney(plan.commercial.fleetUpfront)}, filters ${formatMoney(plan.commercial.perRoomFilterCost * plan.roomCount)}, electricity ${formatMoney(plan.commercial.perRoomElectricityCost * plan.roomCount)} over 5 years.`,
+          `${formatMoney(plan.commercial.perRoomCost)} per room over 5 years.`
+        ],
+        className: "fleet-card-commercial"
+      },
+      {
+        title: "DIY savings over 5 years",
+        big: formatMoney(plan.savings.fleetFiveYear),
+        lines: [
+          `${formatMoney(plan.savings.perRoomFiveYear)} saved per room.`,
+          `Upfront savings ${formatMoney(plan.savings.fleetUpfront)} across the fleet.`,
+          `Per 100 CFM the DIY fleet saves ${formatMoney(plan.savings.per100Cfm)}.`
+        ],
+        className: "fleet-card-savings"
+      }
+    ];
+    for (const card of cards) {
+      const node = makeElement("article", `fleet-summary-card ${card.className}`);
+      node.appendChild(makeElement("h3", null, card.title));
+      node.appendChild(makeElement("strong", "fleet-summary-big", card.big));
+      for (const line of card.lines) {
+        node.appendChild(makeElement("span", null, line));
+      }
+      elements.fleetSummaryGrid.appendChild(node);
+    }
+  }
+
+  // Inline SVG 5-year cumulative cost comparison. All labels use CSS custom
+  // properties for fill so they adapt to light and dark themes. No label is
+  // ever hardcoded white on a colored bar.
+  function renderFleetChart(plan) {
+    clearNode(elements.fleetChart);
+    const svg = svgElement("svg", {
+      role: "img",
+      "aria-labelledby": "fleetChartTitle fleetChartDesc",
+      preserveAspectRatio: "xMidYMid meet"
+    });
+    elements.fleetChart.appendChild(svg);
+    const { width, fitted, fontSize } = chartLayout(svg, 680);
+    const height = fitted ? 240 : 280;
+    const margin = fitted ? { top: 14, right: 20, bottom: 42, left: 78 } : { top: 22, right: 26, bottom: 42, left: 88 };
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    const plotWidth = width - margin.left - margin.right;
+    const plotHeight = height - margin.top - margin.bottom;
+    const maxValue = Math.max(
+      plan.diy.cumulative[plan.diy.cumulative.length - 1].cumulative,
+      plan.commercial.cumulative[plan.commercial.cumulative.length - 1].cumulative
+    ) * 1.08;
+    const xScale = (year) => margin.left + chartScale(year, 0, plan.years, 0, plotWidth);
+    const yScale = (value) => margin.top + plotHeight - chartScale(value, 0, maxValue, 0, plotHeight);
+
+    svg.appendChild(svgElement("title", { id: "fleetChartTitle" }, "Five year cumulative fleet cost comparison"));
+    svg.appendChild(svgElement("desc", { id: "fleetChartDesc" }, `Over five years the DIY Corsi-Rosenthal fleet for ${plan.roomCount} rooms costs ${formatMoney(plan.diy.fleetTotalCost)} compared with ${formatMoney(plan.commercial.fleetTotalCost)} for commercial HEPA units, a savings of ${formatMoney(plan.savings.fleetFiveYear)}.`));
+
+    // Grid lines and y-axis labels.
+    const yTicks = 4;
+    for (let i = 0; i <= yTicks; i += 1) {
+      const value = (maxValue / yTicks) * i;
+      const y = yScale(value);
+      svg.appendChild(svgElement("line", { x1: margin.left, x2: width - margin.right, y1: y, y2: y, "class": "grid-line" }));
+      svg.appendChild(svgElement("text", { x: margin.left - 8, y: y + Math.round(fontSize * 0.33), "text-anchor": "end", "class": "axis-text" }, `$${formatNumber(value, 0)}`));
+    }
+    // X-axis year labels.
+    for (let year = 0; year <= plan.years; year += 1) {
+      const x = xScale(year);
+      svg.appendChild(svgElement("text", { x, y: height - 16, "text-anchor": "middle", "class": "axis-text" }, year === 0 ? "Buy" : `Yr ${year}`));
+    }
+    svg.appendChild(svgElement("text", { x: margin.left, y: 14, "class": "chart-title-text" }, "Cumulative cost, USD"));
+
+    // Two cumulative cost lines.
+    const diyPath = plan.diy.cumulative.map((point, index) => `${index === 0 ? "M" : "L"}${roundTo(xScale(point.year), 2)},${roundTo(yScale(point.cumulative), 2)}`).join(" ");
+    const commercialPath = plan.commercial.cumulative.map((point, index) => `${index === 0 ? "M" : "L"}${roundTo(xScale(point.year), 2)},${roundTo(yScale(point.cumulative), 2)}`).join(" ");
+    svg.appendChild(svgElement("path", { d: commercialPath, "class": "fleet-line-commercial" }));
+    svg.appendChild(svgElement("path", { d: diyPath, "class": "fleet-line-diy" }));
+
+    // End-point dots and value labels. Labels sit above the line endpoints and
+    // use theme-aware fill via CSS classes, never hardcoded white.
+    const diyEnd = plan.diy.cumulative[plan.diy.cumulative.length - 1];
+    const commercialEnd = plan.commercial.cumulative[plan.commercial.cumulative.length - 1];
+    svg.appendChild(svgElement("circle", { cx: xScale(diyEnd.year), cy: yScale(diyEnd.cumulative), r: 5, "class": "fleet-dot-diy" }));
+    svg.appendChild(svgElement("circle", { cx: xScale(commercialEnd.year), cy: yScale(commercialEnd.cumulative), r: 5, "class": "fleet-dot-commercial" }));
+    const diyLabelY = Math.max(margin.top + fontSize, yScale(diyEnd.cumulative) - 10);
+    const commercialLabelY = Math.max(margin.top + fontSize, yScale(commercialEnd.cumulative) - 10);
+    svg.appendChild(svgElement("text", { x: xScale(diyEnd.year) - 6, y: diyLabelY, "text-anchor": "end", "class": "fleet-label-diy" }, `DIY ${formatMoney(diyEnd.cumulative)}`));
+    svg.appendChild(svgElement("text", { x: xScale(commercialEnd.year) - 6, y: commercialLabelY, "text-anchor": "end", "class": "fleet-label-commercial" }, `HEPA ${formatMoney(commercialEnd.cumulative)}`));
+
+    // Legend swatches below the chart title area.
+    const legendY = height - 2;
+    svg.appendChild(svgElement("line", { x1: margin.left, x2: margin.left + 18, y1: legendY - 4, y2: legendY - 4, "class": "fleet-line-diy" }));
+    svg.appendChild(svgElement("text", { x: margin.left + 24, y: legendY, "class": "axis-text" }, "DIY Corsi-Rosenthal"));
+    svg.appendChild(svgElement("line", { x1: margin.left + 190, x2: margin.left + 208, y1: legendY - 4, y2: legendY - 4, "class": "fleet-line-commercial" }));
+    svg.appendChild(svgElement("text", { x: margin.left + 214, y: legendY, "class": "axis-text" }, "Commercial HEPA"));
+  }
+
+  function renderFleetBudgetNote(plan) {
+    clearNode(elements.fleetBudgetNote);
+    if (plan.budgetCap <= 0) {
+      elements.fleetBudgetNote.appendChild(makeElement("p", "control-note", "Set a budget cap above to see how many rooms each fleet option covers."));
+      return;
+    }
+    const note = makeElement("div", "fleet-budget-coverage");
+    const diyLine = makeElement("p", plan.diy.budgetCoversAll ? "budget-full" : "budget-partial");
+    diyLine.appendChild(makeElement("strong", null, `DIY Corsi-Rosenthal: ${plan.diy.roomsInBudget} of ${plan.roomCount} rooms covered. `));
+    diyLine.appendChild(makeElement("span", null, plan.diy.budgetCoversAll
+      ? `The ${formatMoney(plan.budgetCap)} cap covers the full DIY fleet at ${formatMoney(plan.diy.fleetTotalCost)}.`
+      : `The ${formatMoney(plan.budgetCap)} cap covers ${plan.diy.roomsInBudget} rooms; the full DIY fleet needs ${formatMoney(plan.diy.fleetTotalCost)}.`));
+    const commercialLine = makeElement("p", plan.commercial.budgetCoversAll ? "budget-full" : "budget-partial");
+    commercialLine.appendChild(makeElement("strong", null, `Commercial HEPA: ${plan.commercial.roomsInBudget} of ${plan.roomCount} rooms covered. `));
+    commercialLine.appendChild(makeElement("span", null, plan.commercial.budgetCoversAll
+      ? `The ${formatMoney(plan.budgetCap)} cap covers the full commercial fleet at ${formatMoney(plan.commercial.fleetTotalCost)}.`
+      : `The ${formatMoney(plan.budgetCap)} cap covers ${plan.commercial.roomsInBudget} rooms; the full commercial fleet needs ${formatMoney(plan.commercial.fleetTotalCost)}.`));
+    note.appendChild(diyLine);
+    note.appendChild(commercialLine);
+    elements.fleetBudgetNote.appendChild(note);
+  }
+
+  function renderFleetRollout(plan) {
+    if (!plan) {
+      return;
+    }
+    elements.fleetRolloutNote.textContent = `${plan.roomCount} ${plan.roomCount === 1 ? "room" : "rooms"}, ${formatNumber(plan.targetCadrCfm, 0)} CFM per room`;
+    renderFleetSummary(plan);
+    renderFleetChart(plan);
+    renderFleetBudgetNote(plan);
+  }
+
   function renderMasks(result) {
     clearNode(elements.maskGrid);
     const indoorPm25 = result.end.filteredPm25;
@@ -1182,6 +1357,7 @@
   function renderInputError(message) {
     currentResult = null;
     currentComparison = null;
+    currentFleetPlan = null;
     elements.resultNarrative.textContent = "The forecast is paused until every planner input is valid.";
     elements.steadyAqi.textContent = "-";
     elements.steadyCategory.textContent = "Check inputs";
@@ -1220,6 +1396,12 @@
     elements.savingsGrid.appendChild(errorNote("Savings paused", "Fix the planner inputs to compare five-year costs."));
     clearNode(elements.maskGrid);
     elements.maskGrid.appendChild(errorNote("Mask estimate paused", "Fix the planner inputs to estimate effective inhaled PM2.5."));
+    clearNode(elements.fleetChart);
+    elements.fleetChart.appendChild(errorNote("Fleet rollout paused", message));
+    clearNode(elements.fleetSummaryGrid);
+    elements.fleetSummaryGrid.appendChild(errorNote("Fleet summary paused", "Fix the planner inputs to plan a multi-room rollout."));
+    clearNode(elements.fleetBudgetNote);
+    elements.fleetRolloutNote.textContent = "waiting for valid input";
     renderPrintError("Fix the planner inputs before printing an action brief.");
   }
 
@@ -1229,6 +1411,9 @@
     }
     renderDecayChart(currentResult);
     renderCostChart(currentComparison, state.input);
+    if (currentFleetPlan) {
+      renderFleetChart(currentFleetPlan);
+    }
   }
 
   function renderAll() {
@@ -1240,6 +1425,7 @@
     elements.costAssumptionNote.textContent = `${formatNumber(state.input.hoursPerDay, 1)} h/day, ${formatMoney(state.input.electricityRatePerKwh)} per kWh`;
     renderSavings(currentComparison);
     renderMasks(currentResult);
+    renderFleetRollout(currentFleetPlan);
   }
 
   function updateModel() {
@@ -1254,6 +1440,12 @@
       }
       currentResult = engine.simulateRoom(state.input);
       currentComparison = engine.compareCorsiRosenthalVsCommercial({
+        hoursPerDay: state.input.hoursPerDay,
+        electricityRatePerKwh: state.input.electricityRatePerKwh
+      });
+      currentFleetPlan = engine.planSchoolFleetRollout(currentResult, {
+        roomCount: state.fleetRoomCount,
+        budgetCap: state.fleetBudgetCap,
         hoursPerDay: state.input.hoursPerDay,
         electricityRatePerKwh: state.input.electricityRatePerKwh
       });
@@ -1304,6 +1496,13 @@
       }
       downloadBlob("airsafe-cost-comparison.csv", "text/csv;charset=utf-8", engine.exportCostComparisonCsv(currentComparison));
       setMessage("Cost CSV downloaded.", "success");
+    });
+    elements.downloadFleetCsvButton.addEventListener("click", () => {
+      if (!requireResult() || !currentFleetPlan) {
+        return;
+      }
+      downloadBlob("airsafe-fleet-rollout.csv", "text/csv;charset=utf-8", engine.exportFleetRolloutCsv(currentFleetPlan));
+      setMessage("Fleet rollout CSV downloaded.", "success");
     });
     elements.copyMarkdownButton.addEventListener("click", async () => {
       if (!requireResult()) {

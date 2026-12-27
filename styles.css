@@ -959,6 +959,7 @@ h3 {
 
 .chart-panel,
 .economics-panel,
+.fleet-rollout-panel,
 .masks-panel,
 .checklist-panel,
 .method-panel {
@@ -1133,6 +1134,152 @@ h3 {
   font-size: 0.88rem;
 }
 
+/* v8: multi-room fleet rollout panel */
+.fleet-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  padding: 1rem 1rem 0.5rem;
+}
+
+.fleet-summary-card {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  padding: 0.85rem;
+  display: grid;
+  gap: 0.3rem;
+  align-content: start;
+}
+
+.fleet-summary-card h3 {
+  font-size: 0.92rem;
+}
+
+.fleet-summary-big {
+  color: var(--text);
+  font-size: 1.35rem;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-weight: 830;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.fleet-summary-card span {
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.35;
+}
+
+.fleet-card-savings {
+  border-color: var(--success);
+  background: var(--success-soft);
+}
+
+.fleet-card-savings .fleet-summary-big {
+  color: var(--success);
+}
+
+.fleet-budget-note {
+  padding: 0 1rem 1rem;
+}
+
+.fleet-budget-coverage {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.fleet-budget-coverage p {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.fleet-budget-coverage p.budget-full {
+  border-color: var(--success);
+  background: var(--success-soft);
+}
+
+.fleet-budget-coverage p.budget-full strong {
+  color: var(--success);
+}
+
+.fleet-budget-coverage p.budget-partial {
+  border-color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.fleet-budget-coverage p.budget-partial strong {
+  color: var(--warning);
+}
+
+.fleet-budget-coverage span {
+  color: var(--muted);
+}
+
+/* Fleet chart SVG: theme-aware strokes and fills, never hardcoded white labels. */
+.fleet-line-diy {
+  fill: none;
+  stroke: var(--filtered-line);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.fleet-line-commercial {
+  fill: none;
+  stroke: #6387a8;
+  stroke-width: 2.6;
+  stroke-dasharray: 7 5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+[data-theme="dark"] .fleet-line-commercial {
+  stroke: #8fb8d8;
+}
+
+.fleet-dot-diy {
+  fill: var(--filtered-line);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.fleet-dot-commercial {
+  fill: #6387a8;
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+[data-theme="dark"] .fleet-dot-commercial {
+  fill: #8fb8d8;
+}
+
+.fleet-label-diy {
+  fill: var(--filtered-line);
+  font-family: inherit;
+  font-size: var(--chart-text-size);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.fleet-label-commercial {
+  fill: #3d5a73;
+  font-family: inherit;
+  font-size: var(--chart-text-size);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="dark"] .fleet-label-commercial {
+  fill: #8fb8d8;
+}
+
 .mask-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -1280,6 +1427,10 @@ h3 {
   .mask-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+
+  .fleet-summary-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 980px) {
@@ -1316,16 +1467,20 @@ h3 {
     order: 5;
   }
 
-  .masks-panel {
+  .fleet-rollout-panel {
     order: 6;
   }
 
-  .checklist-panel {
+  .masks-panel {
     order: 7;
   }
 
-  .method-panel {
+  .checklist-panel {
     order: 8;
+  }
+
+  .method-panel {
+    order: 9;
   }
 
   .result-hero {
@@ -1369,16 +1524,20 @@ h3 {
     order: 6;
   }
 
-  .masks-panel {
+  .fleet-rollout-panel {
     order: 7;
   }
 
-  .checklist-panel {
+  .masks-panel {
     order: 8;
   }
 
-  .method-panel {
+  .checklist-panel {
     order: 9;
+  }
+
+  .method-panel {
+    order: 10;
   }
 }
 
@@ -1417,7 +1576,8 @@ h3 {
 
   .kpi-grid,
   .mask-grid,
-  .savings-grid {
+  .savings-grid,
+  .fleet-summary-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -1487,6 +1647,7 @@ h3 {
   .kpi-grid,
   .mask-grid,
   .savings-grid,
+  .fleet-summary-grid,
   .fleet-row-top,
   .fleet-row-bottom,
   .fleet-row-bottom.custom-grid {

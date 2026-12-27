@@ -2250,6 +2250,241 @@
     };
   }
 
+  // --- v8: multi-room school fleet rollout and 5-year budget planner ---
+
+  const FLEET_ROOM_COUNT_MIN = 1;
+  const FLEET_ROOM_COUNT_MAX = 60;
+  const FLEET_ROOM_COUNT_DEFAULT = 12;
+  const FLEET_YEARS = 5;
+
+  // Year-by-year cumulative cost for a fleet of identical rooms. Year 0 is the
+  // upfront purchase. Each later year adds that year's filter replacements and
+  // electricity. Filter replacements in a year use the same replacementCount
+  // boundary logic as the 5-year totals, so the cumulative curve always ends
+  // exactly at the analyzeEconomics total.
+  function cumulativeFleetCostsByYear(cleaners, roomCount, hoursPerDay, electricityRatePerKwh, years) {
+    const fleet = normalizeCleanerFleet(cleaners);
+    const totalYears = finiteNumber(years) && years > 0 ? Math.floor(years) : FLEET_YEARS;
+    const upfrontPerRoom = fleet.reduce((sum, item) => sum + (item.upfrontCost * item.count), 0);
+    const points = [{ year: 0, cumulative: upfrontPerRoom * roomCount, annualCost: upfrontPerRoom * roomCount }];
+    let cumulative = upfrontPerRoom * roomCount;
+    for (let year = 1; year <= totalYears; year += 1) {
+      const startMonth = (year - 1) * 12;
+      const endMonth = year * 12;
+      let annualCost = 0;
+      for (const item of fleet) {
+        const replacementsThisYear = replacementCount(endMonth, item.filterIntervalMonths) - replacementCount(startMonth, item.filterIntervalMonths);
+        annualCost += replacementsThisYear * item.replacementFilterCost * item.count * roomCount;
+        const kwhThisYear = (item.watts * item.count * roomCount * hoursPerDay * 365) / 1000;
+        annualCost += kwhThisYear * electricityRatePerKwh;
+      }
+      cumulative += annualCost;
+      points.push({ year, cumulative, annualCost });
+    }
+    return points;
+  }
+
+  // Plans a multi-room rollout from the active room's exact CADR and unit counts.
+  // DIY uses the box plan's measured-smoke box count per room. Commercial uses
+  // classroom HEPA units matched to the same CADR target. Every number is derived
+  // from the existing presets and economics engine; nothing is fabricated.
+  function planSchoolFleetRollout(result, options) {
+    if (!result || !result.fleet || !result.room || !result.boxPlan) {
+      throw new Error("A simulation result is required for fleet rollout planning.");
+    }
+    const source = options && typeof options === "object" ? options : {};
+    const roomCountRaw = asNumber(source.roomCount);
+    const roomCount = Number.isFinite(roomCountRaw)
+      ? clamp(Math.floor(roomCountRaw), FLEET_ROOM_COUNT_MIN, FLEET_ROOM_COUNT_MAX)
+      : FLEET_ROOM_COUNT_DEFAULT;
+    const budgetCapRaw = asNumber(source.budgetCap);
+    const budgetCap = Number.isFinite(budgetCapRaw) && budgetCapRaw > 0 ? budgetCapRaw : 0;
+    const hoursPerDay = finiteNumber(asNumber(source.hoursPerDay)) ? asNumber(source.hoursPerDay) : result.input.hoursPerDay;
+    const electricityRatePerKwh = finiteNumber(asNumber(source.electricityRatePerKwh)) ? asNumber(source.electricityRatePerKwh) : result.input.electricityRatePerKwh;
+    if (hoursPerDay <= 0 || hoursPerDay > 24) {
+      throw new Error("Fleet runtime must be above 0 and at most 24 hours per day.");
+    }
+    if (electricityRatePerKwh < 0 || electricityRatePerKwh > 2) {
+      throw new Error("Electricity rate must be nonnegative and at most 2 dollars per kWh.");
+    }
+
+    // Per-room CADR target comes from the active room's planned fleet. When the
+    // plan has no purifiers yet, fall back to the CADR the box plan recommends.
+    const plannedCadrCfm = result.fleet.totalCadrCfm;
+    const targetCadrCfm = plannedCadrCfm > 0
+      ? plannedCadrCfm
+      : (result.boxPlan.boxesNeeded !== null ? result.boxPlan.boxesNeeded * CR_BOX_MEASURED_SMOKE_CFM : CLEAN_ROOM_TARGET_EACH * result.room.volumeFt3 / 60);
+
+    // DIY: boxes per room from the box plan (EPA measured 401 CFM per box in smoke).
+    const diyBoxesPerRoom = result.boxPlan.boxesNeeded !== null && result.boxPlan.boxesNeeded > 0
+      ? result.boxPlan.boxesNeeded
+      : Math.max(1, Math.ceil(targetCadrCfm / CR_BOX_MEASURED_SMOKE_CFM));
+
+    // Commercial: classroom HEPA units (450 CFM) matched to the same CADR target.
+    const commercialPreset = CLEANER_PRESETS.commercial_classroom;
+    const commercialUnitsPerRoom = Math.max(1, Math.ceil(targetCadrCfm / commercialPreset.cfm));
+
+    const diyCleaners = [{ type: "corsi_rosenthal", count: diyBoxesPerRoom, speed: "medium" }];
+    const commercialCleaners = [{ type: "commercial_classroom", count: commercialUnitsPerRoom }];
+
+    const diyPerRoomAnalysis = analyzeEconomics({ years: FLEET_YEARS, hoursPerDay, electricityRatePerKwh, cleaners: diyCleaners });
+    const commercialPerRoomAnalysis = analyzeEconomics({ years: FLEET_YEARS, hoursPerDay, electricityRatePerKwh, cleaners: commercialCleaners });
+    const diyPerRoom = diyPerRoomAnalysis.entries[0];
+    const commercialPerRoom = commercialPerRoomAnalysis.entries[0];
+
+    const diyCumulative = cumulativeFleetCostsByYear(diyCleaners, roomCount, hoursPerDay, electricityRatePerKwh, FLEET_YEARS);
+    const commercialCumulative = cumulativeFleetCostsByYear(commercialCleaners, roomCount, hoursPerDay, electricityRatePerKwh, FLEET_YEARS);
+
+    const diyFleetTotalCost = diyPerRoom.totalCost * roomCount;
+    const commercialFleetTotalCost = commercialPerRoom.totalCost * roomCount;
+    const diyFleetUpfront = diyPerRoom.upfrontCost * roomCount;
+    const commercialFleetUpfront = commercialPerRoom.upfrontCost * roomCount;
+
+    // Budget coverage: how many whole rooms fit inside the cap at 5-year cost.
+    const diyRoomsInBudget = budgetCap > 0 && diyPerRoom.totalCost > 0
+      ? Math.min(roomCount, Math.floor(budgetCap / diyPerRoom.totalCost))
+      : 0;
+    const commercialRoomsInBudget = budgetCap > 0 && commercialPerRoom.totalCost > 0
+      ? Math.min(roomCount, Math.floor(budgetCap / commercialPerRoom.totalCost))
+      : 0;
+
+    return {
+      roomCount,
+      budgetCap,
+      hoursPerDay,
+      electricityRatePerKwh,
+      years: FLEET_YEARS,
+      targetCadrCfm,
+      roomVolumeFt3: result.room.volumeFt3,
+      diy: {
+        label: "DIY Corsi-Rosenthal fleet",
+        unitsPerRoom: diyBoxesPerRoom,
+        unitLabel: diyBoxesPerRoom === 1 ? "box" : "boxes",
+        totalUnits: diyBoxesPerRoom * roomCount,
+        perRoomCost: diyPerRoom.totalCost,
+        perRoomUpfront: diyPerRoom.upfrontCost,
+        perRoomFilterCost: diyPerRoom.replacementFilterCost,
+        perRoomElectricityCost: diyPerRoom.electricityCost,
+        fleetTotalCost: diyFleetTotalCost,
+        fleetUpfront: diyFleetUpfront,
+        cumulative: diyCumulative,
+        roomsInBudget: diyRoomsInBudget,
+        budgetCoversAll: budgetCap > 0 && diyRoomsInBudget >= roomCount,
+        costPer100Cfm: diyPerRoom.costPer100Cfm
+      },
+      commercial: {
+        label: "Commercial HEPA fleet",
+        unitsPerRoom: commercialUnitsPerRoom,
+        unitLabel: commercialUnitsPerRoom === 1 ? "unit" : "units",
+        totalUnits: commercialUnitsPerRoom * roomCount,
+        perRoomCost: commercialPerRoom.totalCost,
+        perRoomUpfront: commercialPerRoom.upfrontCost,
+        perRoomFilterCost: commercialPerRoom.replacementFilterCost,
+        perRoomElectricityCost: commercialPerRoom.electricityCost,
+        fleetTotalCost: commercialFleetTotalCost,
+        fleetUpfront: commercialFleetUpfront,
+        cumulative: commercialCumulative,
+        roomsInBudget: commercialRoomsInBudget,
+        budgetCoversAll: budgetCap > 0 && commercialRoomsInBudget >= roomCount,
+        costPer100Cfm: commercialPerRoom.costPer100Cfm
+      },
+      savings: {
+        fleetFiveYear: commercialFleetTotalCost - diyFleetTotalCost,
+        fleetUpfront: commercialFleetUpfront - diyFleetUpfront,
+        perRoomFiveYear: commercialPerRoom.totalCost - diyPerRoom.totalCost,
+        per100Cfm: commercialPerRoom.costPer100Cfm - diyPerRoom.costPer100Cfm
+      }
+    };
+  }
+
+  function exportFleetRolloutCsv(plan) {
+    if (!plan || !plan.diy || !plan.commercial) {
+      throw new Error("A fleet rollout plan is required for CSV export.");
+    }
+    const rows = [[
+      "strategy",
+      "units_per_room",
+      "total_units",
+      "room_count",
+      "upfront_cost_usd",
+      "filter_cost_5y_usd",
+      "electricity_cost_5y_usd",
+      "total_cost_5y_usd",
+      "cost_per_room_5y_usd",
+      "cost_per_100_cfm_usd",
+      "rooms_within_budget",
+      "budget_cap_usd",
+      "hours_per_day",
+      "electricity_rate_usd_per_kwh"
+    ]];
+    for (const strategy of [plan.diy, plan.commercial]) {
+      rows.push([
+        strategy.label,
+        strategy.unitsPerRoom,
+        strategy.totalUnits,
+        plan.roomCount,
+        roundTo(strategy.fleetUpfront, 2),
+        roundTo(strategy.perRoomFilterCost * plan.roomCount, 2),
+        roundTo(strategy.perRoomElectricityCost * plan.roomCount, 2),
+        roundTo(strategy.fleetTotalCost, 2),
+        roundTo(strategy.perRoomCost, 2),
+        roundTo(strategy.costPer100Cfm, 2),
+        strategy.roomsInBudget,
+        roundTo(plan.budgetCap, 2),
+        roundTo(plan.hoursPerDay, 3),
+        roundTo(plan.electricityRatePerKwh, 4)
+      ]);
+    }
+    rows.push([
+      "savings_diy_vs_commercial",
+      "",
+      "",
+      plan.roomCount,
+      roundTo(plan.savings.fleetUpfront, 2),
+      "",
+      "",
+      roundTo(plan.savings.fleetFiveYear, 2),
+      roundTo(plan.savings.perRoomFiveYear, 2),
+      roundTo(plan.savings.per100Cfm, 2),
+      "",
+      roundTo(plan.budgetCap, 2),
+      roundTo(plan.hoursPerDay, 3),
+      roundTo(plan.electricityRatePerKwh, 4)
+    ]);
+    // Year-by-year cumulative rows.
+    rows.push([]);
+    rows.push(["year", "diy_cumulative_usd", "commercial_cumulative_usd"]);
+    for (let i = 0; i < plan.diy.cumulative.length; i += 1) {
+      rows.push([
+        plan.diy.cumulative[i].year,
+        roundTo(plan.diy.cumulative[i].cumulative, 2),
+        roundTo(plan.commercial.cumulative[i].cumulative, 2)
+      ]);
+    }
+    return csvRows(rows);
+  }
+
+  // Print and Markdown section summarizing the fleet rollout plan.
+  function fleetRolloutPrintContent(plan) {
+    if (!plan || !plan.diy || !plan.commercial) {
+      throw new Error("A fleet rollout plan is required for print content.");
+    }
+    const items = [
+      `Building size: ${plan.roomCount} ${plan.roomCount === 1 ? "room" : "rooms"} at ${roundTo(plan.targetCadrCfm, 0)} CFM clean-air target per room.`,
+      `${plan.diy.label}: ${plan.diy.unitsPerRoom} ${plan.diy.unitLabel} per room, ${plan.diy.totalUnits} total. Upfront $${roundTo(plan.diy.fleetUpfront, 2)}, five-year total $${roundTo(plan.diy.fleetTotalCost, 2)} ($${roundTo(plan.diy.perRoomCost, 2)} per room).`,
+      `${plan.commercial.label}: ${plan.commercial.unitsPerRoom} ${plan.commercial.unitLabel} per room, ${plan.commercial.totalUnits} total. Upfront $${roundTo(plan.commercial.fleetUpfront, 2)}, five-year total $${roundTo(plan.commercial.fleetTotalCost, 2)} ($${roundTo(plan.commercial.perRoomCost, 2)} per room).`,
+      `Five-year savings with DIY: $${roundTo(plan.savings.fleetFiveYear, 2)} across ${plan.roomCount} ${plan.roomCount === 1 ? "room" : "rooms"} ($${roundTo(plan.savings.perRoomFiveYear, 2)} per room).`
+    ];
+    if (plan.budgetCap > 0) {
+      items.push(`Budget cap $${roundTo(plan.budgetCap, 2)}: DIY covers ${plan.diy.roomsInBudget} of ${plan.roomCount} rooms${plan.diy.budgetCoversAll ? " (full coverage)" : ""}; commercial HEPA covers ${plan.commercial.roomsInBudget} of ${plan.roomCount} rooms${plan.commercial.budgetCoversAll ? " (full coverage)" : ""}.`);
+    }
+    items.push("All costs are planning assumptions from the built-in purifier presets, not vendor quotes. Filter intervals and electricity use can be changed in the planner.");
+    return {
+      title: "Multi-room fleet rollout and 5-year budget",
+      items
+    };
+  }
+
   return {
     SCHEMA_VERSION,
     SNAPSHOT_KIND,
@@ -2305,6 +2540,14 @@
     defaultInput,
     encodeRoomHash,
     decodeRoomHash,
-    printFilterScheduleContent
+    printFilterScheduleContent,
+    cumulativeFleetCostsByYear,
+    planSchoolFleetRollout,
+    exportFleetRolloutCsv,
+    fleetRolloutPrintContent,
+    FLEET_ROOM_COUNT_MIN,
+    FLEET_ROOM_COUNT_MAX,
+    FLEET_ROOM_COUNT_DEFAULT,
+    FLEET_YEARS
   };
 });

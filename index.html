@@ -138,6 +138,15 @@
               <label class="field" for="electricityRate"><span>Electricity, $ per kWh</span><input id="electricityRate" type="number" inputmode="decimal" min="0" max="2" step="0.01" required></label>
             </div>
           </section>
+
+          <section class="control-section" aria-labelledby="fleet-rollout-heading">
+            <h3 id="fleet-rollout-heading">Multi-room fleet rollout</h3>
+            <p class="control-note">Plan a whole-building rollout from this room's exact clean-air target. Compare DIY Corsi-Rosenthal boxes against commercial HEPA units over five years.</p>
+            <div class="field-grid two-columns">
+              <label class="field" for="fleetRoomCount"><span>Classrooms or rooms, 1 to 60</span><input id="fleetRoomCount" type="number" inputmode="numeric" min="1" max="60" step="1" value="12"></label>
+              <label class="field" for="fleetBudgetCap"><span>Budget cap, $ (0 for none)</span><input id="fleetBudgetCap" type="number" inputmode="decimal" min="0" max="10000000" step="100" value="0"></label>
+            </div>
+          </section>
         </form>
 
         <section class="control-section control-section-divided" aria-labelledby="exports-heading">
@@ -145,6 +154,7 @@
           <div class="export-grid">
             <button class="button button-secondary" type="button" id="downloadTimeCsvButton">CSV time series</button>
             <button class="button button-secondary" type="button" id="downloadCostCsvButton">CSV cost comparison</button>
+            <button class="button button-secondary" type="button" id="downloadFleetCsvButton">CSV fleet rollout</button>
             <button class="button button-secondary" type="button" id="copyMarkdownButton">Copy Markdown brief</button>
             <button class="button button-secondary" type="button" id="copyRoomLinkButton">Copy Room Plan Link</button>
             <button class="button button-secondary" type="button" id="downloadJsonButton">JSON backup</button>
@@ -223,6 +233,16 @@
           </div>
           <div class="chart-wrap slim-chart" id="costChart"></div>
           <div class="savings-grid" id="savingsGrid"></div>
+        </section>
+
+        <section class="panel fleet-rollout-panel" aria-labelledby="fleet-rollout-results-heading">
+          <div class="panel-heading">
+            <h2 id="fleet-rollout-results-heading">Multi-room fleet rollout and 5-year budget</h2>
+            <span class="chart-note" id="fleetRolloutNote">-</span>
+          </div>
+          <div class="fleet-summary-grid" id="fleetSummaryGrid"></div>
+          <div class="chart-wrap slim-chart" id="fleetChart"></div>
+          <div class="fleet-budget-note" id="fleetBudgetNote"></div>
         </section>
 
         <section class="panel masks-panel" aria-labelledby="masks-heading">

@@ -136,7 +136,7 @@ test("service worker only clears this app's cache family", () => {
 
 test("service worker uses network-first updates with scoped cache and index fallbacks", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v7"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v8"/);
   assert.match(sw, /fetch\(request\)\.then/);
   assert.match(sw, /request\.mode === "navigate"/);
   assert.match(sw, /cache\.match\(request, \{ ignoreSearch: true \}\)/);
@@ -968,11 +968,17 @@ test("UI contains required interactive sections and export controls", () => {
     "addCleanerButton",
     "downloadTimeCsvButton",
     "downloadCostCsvButton",
+    "downloadFleetCsvButton",
     "copyMarkdownButton",
     "downloadJsonButton",
     "restoreJsonInput",
     "decayChart",
     "costChart",
+    "fleetChart",
+    "fleetSummaryGrid",
+    "fleetBudgetNote",
+    "fleetRoomCount",
+    "fleetBudgetCap",
     "maskGrid",
     "buildChecklist",
     "printBrief"
@@ -1186,7 +1192,7 @@ test("activating a starter scenario updates its state in place and keeps keyboar
 
 test("rendered print brief has sections and no raw Markdown or duplicate title", () => {
   const { nodes } = bootApp();
-  assert.equal(nodes.printBrief.childNodes.length, 7);
+  assert.equal(nodes.printBrief.childNodes.length, 8);
   assert.equal(nodes.printBrief.childNodes[0].childNodes[0].textContent, "Quick answers");
   const printed = nodes.printBrief.textContent;
   assert.match(printed, /Quick answers/);
@@ -1196,6 +1202,7 @@ test("rendered print brief has sections and no raw Markdown or duplicate title",
   assert.match(printed, /Filter replacement schedule/);
   assert.match(printed, /Five-year cost breakdown/);
   assert.match(printed, /Boundary notice/);
+  assert.match(printed, /Multi-room fleet rollout/);
   assert.equal(printed.includes("#"), false);
   assert.equal(printed.includes("AirSafe clean-room action brief"), false);
 });
@@ -1483,14 +1490,14 @@ function fetchEvent(request) {
   return event;
 }
 
-test("service worker install pre-caches the shell into airsafe-v7 and skips waiting", async () => {
+test("service worker install pre-caches the shell into airsafe-v8 and skips waiting", async () => {
   const { handlers, calls } = bootServiceWorker();
   const event = { waitUntilCalls: [], waitUntil(promise) { this.waitUntilCalls.push(promise); } };
   handlers.install(event);
   // waitUntil is registered synchronously during dispatch.
   assert.equal(event.waitUntilCalls.length, 1);
   await event.waitUntilCalls[0];
-  assert.deepEqual(calls.open, ["airsafe-v7"]);
+  assert.deepEqual(calls.open, ["airsafe-v8"]);
   assert.equal(calls.addAll.length, 1);
   assert.deepEqual(calls.addAll[0].assets, ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/app.js"]);
   assert.equal(calls.skipWaiting, 1);
@@ -1525,14 +1532,14 @@ test("service worker fetch registers waitUntil synchronously and it covers the c
   releasePut();
   await event.waitUntilCalls[0];
   assert.equal(writeFinished, true);
-  assert.deepEqual(calls.put, [{ cache: "airsafe-v7", key: "https://airsafe.test/styles.css" }]);
+  assert.deepEqual(calls.put, [{ cache: "airsafe-v8", key: "https://airsafe.test/styles.css" }]);
 });
 
-test("service worker offline reads stay scoped to airsafe-v7 with ignoreSearch", async () => {
+test("service worker offline reads stay scoped to airsafe-v8 with ignoreSearch", async () => {
   const { handlers, calls } = bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
     presetCaches: {
-      "airsafe-v7": { "https://airsafe.test/index.html": "cached-index" },
+      "airsafe-v8": { "https://airsafe.test/index.html": "cached-index" },
       "other-app-v1": { "https://airsafe.test/index.html": "other-app-index" }
     }
   });
@@ -1540,10 +1547,10 @@ test("service worker offline reads stay scoped to airsafe-v7 with ignoreSearch",
   handlers.fetch(event);
   assert.equal(event.waitUntilCalls.length, 1);
   // The query-string variation matches the cached shell only because ignoreSearch
-  // is set, and only inside airsafe-v7, never the other app's cache.
+  // is set, and only inside airsafe-v8, never the other app's cache.
   assert.equal(await event.respondWithPromise, "cached-index");
   assert.equal(calls.match.length, 1);
-  assert.equal(calls.match[0].cache, "airsafe-v7");
+  assert.equal(calls.match[0].cache, "airsafe-v8");
   // The options object comes from the worker realm, so compare it by value.
   assert.equal(JSON.stringify(calls.match[0].options), '{"ignoreSearch":true}');
   await event.waitUntilCalls[0];
@@ -1552,14 +1559,14 @@ test("service worker offline reads stay scoped to airsafe-v7 with ignoreSearch",
 test("service worker offline fallback serves the cached index only for navigations", async () => {
   const boot = () => bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
-    presetCaches: { "airsafe-v7": { "https://airsafe.test/index.html": "cached-index" } }
+    presetCaches: { "airsafe-v8": { "https://airsafe.test/index.html": "cached-index" } }
   });
   const nav = boot();
   const navEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/some/page", mode: "navigate" });
   nav.handlers.fetch(navEvent);
   assert.equal(await navEvent.respondWithPromise, "cached-index");
   assert.deepEqual(nav.calls.match.map((entry) => entry.key), ["https://airsafe.test/some/page", "./index.html"]);
-  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v7" && entry.options.ignoreSearch === true));
+  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v8" && entry.options.ignoreSearch === true));
   const sub = boot();
   const subEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/missing.js", mode: "same-origin" });
   sub.handlers.fetch(subEvent);
@@ -2111,6 +2118,282 @@ test("copied button state CSS maintains WCAG AA contrast in both themes", () => 
   const darkBlock = css.slice(css.indexOf('[data-theme="dark"]'));
   assert.match(darkBlock, /--success:/);
   assert.match(darkBlock, /--success-soft:/);
+});
+
+// --- v8: multi-room school fleet rollout and 5-year budget planner ---
+
+test("fleet rollout plan derives per-room units from the active room CADR", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const plan = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: 0 });
+  // The classroom scenario has 2 CR boxes at 450 CFM each = 900 CFM total.
+  assert.equal(plan.targetCadrCfm, 900);
+  assert.equal(plan.roomCount, 12);
+  // DIY uses the box plan count (2 boxes per room).
+  assert.equal(plan.diy.unitsPerRoom, 2);
+  assert.equal(plan.diy.totalUnits, 24);
+  // Commercial classroom HEPA at 450 CFM needs ceil(900/450) = 2 units per room.
+  assert.equal(plan.commercial.unitsPerRoom, 2);
+  assert.equal(plan.commercial.totalUnits, 24);
+});
+
+test("fleet rollout scales linearly with room count", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const one = engine.planSchoolFleetRollout(result, { roomCount: 1, budgetCap: 0 });
+  const twelve = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: 0 });
+  const sixty = engine.planSchoolFleetRollout(result, { roomCount: 60, budgetCap: 0 });
+  assertClose(twelve.diy.fleetTotalCost, one.diy.fleetTotalCost * 12, 1e-6);
+  assertClose(sixty.diy.fleetTotalCost, one.diy.fleetTotalCost * 60, 1e-6);
+  assertClose(twelve.commercial.fleetTotalCost, one.commercial.fleetTotalCost * 12, 1e-6);
+  assertClose(sixty.savings.fleetFiveYear, one.savings.fleetFiveYear * 60, 1e-6);
+  assert.equal(sixty.diy.totalUnits, one.diy.unitsPerRoom * 60);
+});
+
+test("fleet rollout clamps room count to 1 through 60", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  assert.equal(engine.planSchoolFleetRollout(result, { roomCount: 0 }).roomCount, 1);
+  assert.equal(engine.planSchoolFleetRollout(result, { roomCount: -5 }).roomCount, 1);
+  assert.equal(engine.planSchoolFleetRollout(result, { roomCount: 999 }).roomCount, 60);
+  assert.equal(engine.planSchoolFleetRollout(result, { roomCount: 12.7 }).roomCount, 12);
+  assert.equal(engine.planSchoolFleetRollout(result, {}).roomCount, 12);
+  assert.equal(engine.planSchoolFleetRollout(result, { roomCount: NaN }).roomCount, 12);
+});
+
+test("fleet cumulative cost is monotonic non-decreasing across years", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const plan = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: 0 });
+  for (const strategy of [plan.diy, plan.commercial]) {
+    assert.equal(strategy.cumulative.length, 6); // Year 0 through Year 5.
+    for (let i = 1; i < strategy.cumulative.length; i += 1) {
+      assert.ok(strategy.cumulative[i].cumulative >= strategy.cumulative[i - 1].cumulative,
+        `${strategy.label} year ${i} must be >= year ${i - 1}`);
+      assert.ok(strategy.cumulative[i].annualCost > 0, `${strategy.label} year ${i} annual cost must be positive`);
+    }
+    // Year 0 is upfront only.
+    assertClose(strategy.cumulative[0].cumulative, strategy.fleetUpfront, 1e-6);
+    // Final cumulative equals the 5-year fleet total.
+    assertClose(strategy.cumulative[strategy.cumulative.length - 1].cumulative, strategy.fleetTotalCost, 1e-6);
+  }
+});
+
+test("fleet cumulative year-by-year sums match analyzeEconomics totals exactly", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const hoursPerDay = result.input.hoursPerDay;
+  const rate = result.input.electricityRatePerKwh;
+  const diyCleaners = [{ type: "corsi_rosenthal", count: 2, speed: "medium" }];
+  const cumulative = engine.cumulativeFleetCostsByYear(diyCleaners, 12, hoursPerDay, rate, 5);
+  const analysis = engine.analyzeEconomics({ years: 5, hoursPerDay, electricityRatePerKwh: rate, cleaners: diyCleaners });
+  const expectedTotal = analysis.entries[0].totalCost * 12;
+  assertClose(cumulative[cumulative.length - 1].cumulative, expectedTotal, 1e-6);
+  // Sum of annual costs plus upfront equals the final cumulative.
+  const sumAnnual = cumulative.slice(1).reduce((sum, point) => sum + point.annualCost, cumulative[0].annualCost);
+  assertClose(sumAnnual, expectedTotal, 1e-6);
+});
+
+test("fleet budget coverage: zero budget covers zero rooms", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const plan = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: 0 });
+  assert.equal(plan.diy.roomsInBudget, 0);
+  assert.equal(plan.commercial.roomsInBudget, 0);
+  assert.equal(plan.diy.budgetCoversAll, false);
+  assert.equal(plan.commercial.budgetCoversAll, false);
+});
+
+test("fleet budget coverage: partial budget covers a strict subset of rooms", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const full = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: 0 });
+  // Set budget to cover exactly 5 DIY rooms.
+  const partialBudget = full.diy.perRoomCost * 5 + 1;
+  const plan = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: partialBudget });
+  assert.equal(plan.diy.roomsInBudget, 5);
+  assert.equal(plan.diy.budgetCoversAll, false);
+  // Commercial costs more per room, so it covers fewer or equal rooms.
+  assert.ok(plan.commercial.roomsInBudget <= plan.diy.roomsInBudget);
+});
+
+test("fleet budget coverage: sufficient budget covers all rooms for DIY but maybe not commercial", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const full = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: 0 });
+  // Budget exactly at the DIY fleet total.
+  const diyOnlyBudget = full.diy.fleetTotalCost + 0.01;
+  const plan = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: diyOnlyBudget });
+  assert.equal(plan.diy.roomsInBudget, 12);
+  assert.equal(plan.diy.budgetCoversAll, true);
+  // Commercial costs more, so the same budget may not cover all commercial rooms.
+  if (full.commercial.fleetTotalCost > diyOnlyBudget) {
+    assert.equal(plan.commercial.budgetCoversAll, false);
+    assert.ok(plan.commercial.roomsInBudget < 12);
+  }
+  // Budget at the commercial fleet total covers both.
+  const bothBudget = full.commercial.fleetTotalCost + 0.01;
+  const planBoth = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: bothBudget });
+  assert.equal(planBoth.diy.budgetCoversAll, true);
+  assert.equal(planBoth.commercial.budgetCoversAll, true);
+});
+
+test("fleet DIY savings are positive and exact against per-room economics", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const plan = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: 0, hoursPerDay: 7, electricityRatePerKwh: 0.14 });
+  assert.ok(plan.savings.fleetFiveYear > 0);
+  assert.ok(plan.savings.perRoomFiveYear > 0);
+  assertClose(plan.savings.fleetFiveYear, plan.savings.perRoomFiveYear * 12, 1e-6);
+  assertClose(plan.savings.fleetFiveYear, plan.commercial.fleetTotalCost - plan.diy.fleetTotalCost, 1e-6);
+  // DIY cost per 100 CFM is lower than commercial.
+  assert.ok(plan.diy.costPer100Cfm < plan.commercial.costPer100Cfm);
+});
+
+test("fleet rollout rejects invalid runtime and electricity rate", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  assert.throws(() => engine.planSchoolFleetRollout(result, { hoursPerDay: 0 }), /runtime/);
+  assert.throws(() => engine.planSchoolFleetRollout(result, { hoursPerDay: 25 }), /runtime/);
+  assert.throws(() => engine.planSchoolFleetRollout(result, { electricityRatePerKwh: -1 }), /Electricity rate/);
+  assert.throws(() => engine.planSchoolFleetRollout(result, { electricityRatePerKwh: 3 }), /Electricity rate/);
+  assert.throws(() => engine.planSchoolFleetRollout(null, {}), /simulation result/);
+});
+
+test("fleet rollout CSV export has correct structure and formula-safe escaping", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const plan = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: 50000 });
+  const csv = engine.exportFleetRolloutCsv(plan);
+  const lines = csv.trimEnd().split("\n");
+  // Header + 2 strategy rows + 1 savings row + blank + cumulative header + 6 cumulative rows.
+  assert.ok(lines.length >= 11, `expected at least 11 lines, got ${lines.length}`);
+  assert.match(lines[0], /^strategy,units_per_room,total_units,room_count,/);
+  assert.match(lines[1], /^DIY Corsi-Rosenthal fleet,/);
+  assert.match(lines[2], /^Commercial HEPA fleet,/);
+  assert.match(lines[3], /^savings_diy_vs_commercial,/);
+  // Cumulative section header.
+  const cumulativeHeaderIndex = lines.findIndex((line) => line === "year,diy_cumulative_usd,commercial_cumulative_usd");
+  assert.ok(cumulativeHeaderIndex > 0);
+  assert.equal(lines[cumulativeHeaderIndex + 1], "0," + lines[cumulativeHeaderIndex + 1].split(",").slice(1).join(","));
+  // No cell starts with a formula prefix after escaping.
+  for (const line of lines) {
+    for (const cell of line.split(",")) {
+      const trimmed = cell.trim().replace(/^"/, "").replace(/"$/, "");
+      assert.doesNotMatch(trimmed, /^[=+@]/, `cell must not start with formula prefix: ${cell}`);
+    }
+  }
+});
+
+test("fleet rollout CSV escapes OWASP formula injection in labels", () => {
+  // csvEscape is the shared escaping function; verify it neutralizes all prefixes.
+  for (const dangerous of ["=1+1", "+cmd", "-2+3", "@SUM(A1:A2)", "\t=cmd", "\r=cmd", "\n=cmd", " =cmd"]) {
+    const escaped = engine.csvEscape(dangerous);
+    const unwrapped = escaped.startsWith('"') && escaped.endsWith('"') ? escaped.slice(1, -1) : escaped;
+    assert.equal(unwrapped.startsWith("'"), true, JSON.stringify(dangerous));
+  }
+  // Strict finite numbers pass through unchanged.
+  assert.equal(engine.csvEscape(42), "42");
+  assert.equal(engine.csvEscape(-3.5), "-3.5");
+  assert.equal(engine.csvEscape(0.16), "0.16");
+});
+
+test("fleet rollout print content includes all required sections", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const plan = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: 50000 });
+  const content = engine.fleetRolloutPrintContent(plan);
+  assert.equal(content.title, "Multi-room fleet rollout and 5-year budget");
+  const text = content.items.join(" ");
+  assert.match(text, /12 rooms/);
+  assert.match(text, /DIY Corsi-Rosenthal fleet/);
+  assert.match(text, /Commercial HEPA fleet/);
+  assert.match(text, /Five-year savings with DIY/);
+  assert.match(text, /Budget cap/);
+  assert.match(text, /planning assumptions/);
+});
+
+test("fleet rollout print content handles zero budget gracefully", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const plan = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: 0 });
+  const content = engine.fleetRolloutPrintContent(plan);
+  const text = content.items.join(" ");
+  assert.doesNotMatch(text, /Budget cap \$/);
+});
+
+test("fleet rollout print content requires a valid plan", () => {
+  assert.throws(() => engine.fleetRolloutPrintContent(null), /fleet rollout plan/);
+  assert.throws(() => engine.fleetRolloutPrintContent({}), /fleet rollout plan/);
+});
+
+test("fleet CSV export requires a valid plan", () => {
+  assert.throws(() => engine.exportFleetRolloutCsv(null), /fleet rollout plan/);
+  assert.throws(() => engine.exportFleetRolloutCsv({}), /fleet rollout plan/);
+});
+
+test("service worker cache name is airsafe-v8", () => {
+  const sw = readProjectFile("sw.js");
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v8"/);
+  assert.doesNotMatch(sw, /airsafe-v7/);
+});
+
+test("fleet rollout handles a room with no purifiers by using the box plan", () => {
+  const input = { ...engine.defaultInput(), cleaners: [] };
+  const result = engine.simulateRoom(input);
+  const plan = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: 0 });
+  // With no purifiers, target CADR falls back to the box plan recommendation.
+  assert.ok(plan.targetCadrCfm > 0);
+  assert.ok(plan.diy.unitsPerRoom >= 1);
+  assert.ok(plan.commercial.unitsPerRoom >= 1);
+  assert.ok(plan.diy.fleetTotalCost > 0);
+  assert.ok(plan.commercial.fleetTotalCost > 0);
+});
+
+test("fleet chart SVG uses theme-aware CSS classes, never hardcoded white fills", () => {
+  const app = readProjectFile("src/app.js");
+  // Fleet chart labels use CSS classes, not inline fill attributes.
+  assert.match(app, /fleet-label-diy/);
+  assert.match(app, /fleet-label-commercial/);
+  assert.match(app, /fleet-line-diy/);
+  assert.match(app, /fleet-line-commercial/);
+  // No hardcoded fill="#fff" or fill="white" on fleet chart elements.
+  const fleetChartFn = app.slice(app.indexOf("function renderFleetChart"), app.indexOf("function renderFleetBudgetNote"));
+  assert.doesNotMatch(fleetChartFn, /fill:\s*["']?(#fff|#ffffff|white)/i);
+  assert.doesNotMatch(fleetChartFn, /["']fill["']\s*,\s*["'](#fff|#ffffff|white)/i);
+});
+
+test("fleet summary grid and chart elements exist in the HTML", () => {
+  const html = readProjectFile("index.html");
+  assert.match(html, /id="fleetSummaryGrid"/);
+  assert.match(html, /id="fleetChart"/);
+  assert.match(html, /id="fleetBudgetNote"/);
+  assert.match(html, /id="fleetRolloutNote"/);
+  assert.match(html, /id="fleetRoomCount"/);
+  assert.match(html, /id="fleetBudgetCap"/);
+  assert.match(html, /id="downloadFleetCsvButton"/);
+  assert.match(html, /Multi-room fleet rollout/);
+});
+
+test("fleet planner CSS includes responsive grid collapse and theme-aware chart colors", () => {
+  const css = readProjectFile("styles.css");
+  assert.match(css, /\.fleet-summary-grid/);
+  assert.match(css, /\.fleet-line-diy/);
+  assert.match(css, /\.fleet-line-commercial/);
+  assert.match(css, /\.fleet-label-diy/);
+  assert.match(css, /\.fleet-label-commercial/);
+  assert.match(css, /\.fleet-budget-coverage/);
+  // Dark theme overrides for commercial line and label contrast.
+  const darkBlock = css.slice(css.indexOf('[data-theme="dark"]'));
+  assert.match(darkBlock, /fleet-line-commercial/);
+  assert.match(darkBlock, /fleet-label-commercial/);
+  // Fleet summary grid collapses at narrow breakpoints.
+  assert.match(css, /\.fleet-summary-grid[^{]*\{[^}]*grid-template-columns:\s*1fr/);
+});
+
+test("app wires fleet room count and budget cap inputs to the model update", () => {
+  const app = readProjectFile("src/app.js");
+  assert.match(app, /fleetRoomCount\.addEventListener\("input"/);
+  assert.match(app, /fleetBudgetCap\.addEventListener\("input"/);
+  assert.match(app, /planSchoolFleetRollout\(currentResult/);
+  assert.match(app, /exportFleetRolloutCsv\(currentFleetPlan\)/);
+  assert.match(app, /fleetRolloutPrintContent\(currentFleetPlan\)/);
+  assert.match(app, /renderFleetRollout\(currentFleetPlan\)/);
+});
+
+test("app renders the fleet chart with zero raw innerHTML", () => {
+  const app = readProjectFile("src/app.js");
+  const fleetFn = app.slice(app.indexOf("function renderFleetChart"), app.indexOf("function renderFleetBudgetNote"));
+  assert.doesNotMatch(fleetFn, /innerHTML/);
+  const summaryFn = app.slice(app.indexOf("function renderFleetSummary"), app.indexOf("function renderFleetChart"));
+  assert.doesNotMatch(summaryFn, /innerHTML/);
 });
 
 // Helper: encode a string to base64url for crafting test payloads.

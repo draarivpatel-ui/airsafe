@@ -17,9 +17,10 @@ It runs as plain HTML, CSS, and JavaScript with zero npm dependencies, zero exte
 - Solves the indoor mass-balance equation exactly with exponential decay rather than iterative Euler steps.
 - Reports steady-state PM2.5, equivalent clean-air changes per hour, first time to the Good and Moderate thresholds, end-of-run concentration, and percent reduction compared with the same room without filtration.
 - Compares five-year commercial HEPA and Corsi-Rosenthal ownership costs per 100 CFM, including replacement filters and electricity.
+- Plans a multi-room school fleet rollout for 1 to 60 classrooms with a budget cap. Computes DIY Corsi-Rosenthal versus commercial HEPA upfront cost, year-by-year filter and electricity cost, total 5-year cost, exact dollar savings, and how many rooms fit inside the budget, all derived from the active room's exact CADR and unit counts. Renders an inline SVG 5-year cumulative cost chart and includes the summary in the print card and CSV export.
 - Includes a step-by-step Corsi-Rosenthal box shopping, assembly, cardboard shroud, and fan-safety checklist.
 - Estimates effective inhaled PM2.5 and equivalent AQI for no mask, cloth, surgical, well-fitted KN95, and fit-tested N95 masks.
-- Exports a CSV time series, CSV commercial-versus-DIY cost comparison, Markdown action brief, and strictly validated JSON backup.
+- Exports a CSV time series, CSV commercial-versus-DIY cost comparison, CSV multi-room fleet rollout budget, Markdown action brief, and strictly validated JSON backup.
 - Copies a zero-backend shareable room plan link that encodes the active planner inputs into a validated URL hash (`#room=...`). Opening the link restores the exact room, outdoor air, purifier fleet, and cost assumptions. Malformed or hostile hashes are dismissed silently at boot.
 - Prints an ink-friendly one-page air safety and filter schedule card with the current outdoor AQI (including beyond-scale disclosure above AQI 500), indoor projected PM2.5 and air changes, recommended purifier CADR, a five-year filter replacement schedule with cost breakdown, and an educational boundary notice.
 
@@ -36,7 +37,7 @@ For local HTTP opening, run any simple static server in this folder. One zero-de
 python3 -m http.server 8765 --bind 127.0.0.1
 ```
 
-Then open the local server address shown by Python. When served over HTTP, `sw.js` caches the app shell in the versioned `airsafe-v7` cache for repeat offline visits, reading and writing only that named cache.
+Then open the local server address shown by Python. When served over HTTP, `sw.js` caches the app shell in the versioned `airsafe-v8` cache for repeat offline visits, reading and writing only that named cache.
 
 ## Testing
 
@@ -56,7 +57,7 @@ Syntax checks:
 npm run check
 ```
 
-The tests use only the built-in Node test runner. There are no dependencies to install. The suite currently runs 163 tests, all passing, and `npm run check` syntax-checks all 4 JavaScript files (engine, app, service worker, and tests).
+The tests use only the built-in Node test runner. There are no dependencies to install. The suite currently runs 186 tests, all passing, and `npm run check` syntax-checks all 4 JavaScript files (engine, app, service worker, and tests).
 
 ## Model summary
 
