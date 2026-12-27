@@ -9,6 +9,8 @@ import { createHash } from "node:crypto";
 const require = createRequire(import.meta.url);
 const enginePath = fileURLToPath(new URL("../src/air_engine.js", import.meta.url));
 const engine = require(enginePath);
+const tcoPath = fileURLToPath(new URL("../src/tco_comparator.js", import.meta.url));
+const tco = require(tcoPath);
 const projectFile = (name) => fileURLToPath(new URL(`../${name}`, import.meta.url));
 const readProjectFile = (name) => readFileSync(projectFile(name), "utf8");
 
@@ -54,6 +56,7 @@ const requiredFiles = [
   "README.md",
   "icon.svg",
   "src/air_engine.js",
+  "src/tco_comparator.js",
   "src/app.js",
   "tests/airsafe.test.mjs"
 ];
@@ -79,9 +82,9 @@ test("package test script uses the built-in Node test runner", () => {
   assert.match(pkg.scripts.test, /node --test tests\/airsafe\.test\.mjs/);
 });
 
-test("package check script syntax-checks engine, app, worker, and tests", () => {
+test("package check script syntax-checks engine, TCO module, app, worker, and tests", () => {
   const pkg = JSON.parse(readProjectFile("package.json"));
-  for (const file of ["src/air_engine.js", "src/app.js", "sw.js", "tests/airsafe.test.mjs"]) {
+  for (const file of ["src/air_engine.js", "src/tco_comparator.js", "src/app.js", "sw.js", "tests/airsafe.test.mjs"]) {
     assert.ok(pkg.scripts.check.includes(file), `missing ${file}`);
   }
 });
@@ -91,6 +94,7 @@ const staticFiles = [
   "styles.css",
   "src/app.js",
   "src/air_engine.js",
+  "src/tco_comparator.js",
   "sw.js",
   "manifest.webmanifest",
   "README.md",
@@ -117,6 +121,7 @@ test("index uses classic scripts so direct file opening works", () => {
   const html = readProjectFile("index.html");
   assert.doesNotMatch(html, /<script[^>]+type=["']module["']/i);
   assert.match(html, /<script src="src\/air_engine\.js"><\/script>/);
+  assert.match(html, /<script src="src\/tco_comparator\.js"><\/script>/);
   assert.match(html, /<script src="src\/app\.js"><\/script>/);
 });
 
@@ -136,7 +141,7 @@ test("service worker only clears this app's cache family", () => {
 
 test("service worker uses network-first updates with scoped cache and index fallbacks", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v9"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v10"/);
   assert.match(sw, /fetch\(request\)\.then/);
   assert.match(sw, /request\.mode === "navigate"/);
   assert.match(sw, /cache\.match\(request, \{ ignoreSearch: true \}\)/);
@@ -146,7 +151,7 @@ test("service worker uses network-first updates with scoped cache and index fall
   assert.match(sw, /caches\.open\(CACHE_NAME\)/);
 });
 
-for (const asset of ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/app.js"]) {
+for (const asset of ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/tco_comparator.js", "./src/app.js"]) {
   test(`service worker pre-caches ${asset}`, () => {
     assert.ok(readProjectFile("sw.js").includes(`"${asset}"`));
   });
@@ -1120,6 +1125,7 @@ function bootApp(saved = {}, { chartWidth = 0, hash = "" } = {}) {
   };
   const window = {
     AirSafeEngine: engine,
+    AirSafeTCO: tco,
     location: { protocol: "file:", hash, href: `https://airsafe.test/${hash}` },
     history: { replaceState: (a, b, url) => { historyCalls.push(url); } },
     requestAnimationFrame: (task) => task(),
@@ -1192,7 +1198,7 @@ test("activating a starter scenario updates its state in place and keeps keyboar
 
 test("rendered print brief has sections and no raw Markdown or duplicate title", () => {
   const { nodes } = bootApp();
-  assert.equal(nodes.printBrief.childNodes.length, 9);
+  assert.equal(nodes.printBrief.childNodes.length, 10);
   assert.equal(nodes.printBrief.childNodes[0].childNodes[0].textContent, "Quick answers");
   const printed = nodes.printBrief.textContent;
   assert.match(printed, /Quick answers/);
@@ -1204,6 +1210,7 @@ test("rendered print brief has sections and no raw Markdown or duplicate title",
   assert.match(printed, /Boundary notice/);
   assert.match(printed, /Multi-room fleet rollout/);
   assert.match(printed, /24-hour smoke event/);
+  assert.match(printed, /5-Year Clean-Air Total Cost of Ownership/);
   assert.equal(printed.includes("#"), false);
   assert.equal(printed.includes("AirSafe clean-room action brief"), false);
 });
@@ -1491,16 +1498,16 @@ function fetchEvent(request) {
   return event;
 }
 
-test("service worker install pre-caches the shell into airsafe-v9 and skips waiting", async () => {
+test("service worker install pre-caches the shell into airsafe-v10 and skips waiting", async () => {
   const { handlers, calls } = bootServiceWorker();
   const event = { waitUntilCalls: [], waitUntil(promise) { this.waitUntilCalls.push(promise); } };
   handlers.install(event);
   // waitUntil is registered synchronously during dispatch.
   assert.equal(event.waitUntilCalls.length, 1);
   await event.waitUntilCalls[0];
-  assert.deepEqual(calls.open, ["airsafe-v9"]);
+  assert.deepEqual(calls.open, ["airsafe-v10"]);
   assert.equal(calls.addAll.length, 1);
-  assert.deepEqual(calls.addAll[0].assets, ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/app.js"]);
+  assert.deepEqual(calls.addAll[0].assets, ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/tco_comparator.js", "./src/app.js"]);
   assert.equal(calls.skipWaiting, 1);
 });
 
@@ -1533,14 +1540,14 @@ test("service worker fetch registers waitUntil synchronously and it covers the c
   releasePut();
   await event.waitUntilCalls[0];
   assert.equal(writeFinished, true);
-  assert.deepEqual(calls.put, [{ cache: "airsafe-v9", key: "https://airsafe.test/styles.css" }]);
+  assert.deepEqual(calls.put, [{ cache: "airsafe-v10", key: "https://airsafe.test/styles.css" }]);
 });
 
-test("service worker offline reads stay scoped to airsafe-v9 with ignoreSearch", async () => {
+test("service worker offline reads stay scoped to airsafe-v10 with ignoreSearch", async () => {
   const { handlers, calls } = bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
     presetCaches: {
-      "airsafe-v9": { "https://airsafe.test/index.html": "cached-index" },
+      "airsafe-v10": { "https://airsafe.test/index.html": "cached-index" },
       "other-app-v1": { "https://airsafe.test/index.html": "other-app-index" }
     }
   });
@@ -1548,10 +1555,10 @@ test("service worker offline reads stay scoped to airsafe-v9 with ignoreSearch",
   handlers.fetch(event);
   assert.equal(event.waitUntilCalls.length, 1);
   // The query-string variation matches the cached shell only because ignoreSearch
-  // is set, and only inside airsafe-v9, never the other app's cache.
+  // is set, and only inside airsafe-v10, never the other app's cache.
   assert.equal(await event.respondWithPromise, "cached-index");
   assert.equal(calls.match.length, 1);
-  assert.equal(calls.match[0].cache, "airsafe-v9");
+  assert.equal(calls.match[0].cache, "airsafe-v10");
   // The options object comes from the worker realm, so compare it by value.
   assert.equal(JSON.stringify(calls.match[0].options), '{"ignoreSearch":true}');
   await event.waitUntilCalls[0];
@@ -1560,14 +1567,14 @@ test("service worker offline reads stay scoped to airsafe-v9 with ignoreSearch",
 test("service worker offline fallback serves the cached index only for navigations", async () => {
   const boot = () => bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
-    presetCaches: { "airsafe-v9": { "https://airsafe.test/index.html": "cached-index" } }
+    presetCaches: { "airsafe-v10": { "https://airsafe.test/index.html": "cached-index" } }
   });
   const nav = boot();
   const navEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/some/page", mode: "navigate" });
   nav.handlers.fetch(navEvent);
   assert.equal(await navEvent.respondWithPromise, "cached-index");
   assert.deepEqual(nav.calls.match.map((entry) => entry.key), ["https://airsafe.test/some/page", "./index.html"]);
-  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v9" && entry.options.ignoreSearch === true));
+  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v10" && entry.options.ignoreSearch === true));
   const sub = boot();
   const subEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/missing.js", mode: "same-origin" });
   sub.handlers.fetch(subEvent);
@@ -2320,10 +2327,10 @@ test("fleet CSV export requires a valid plan", () => {
   assert.throws(() => engine.exportFleetRolloutCsv({}), /fleet rollout plan/);
 });
 
-test("service worker cache name is airsafe-v9", () => {
+test("service worker cache name is airsafe-v10", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v9"/);
-  assert.doesNotMatch(sw, /airsafe-v7/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v10"/);
+  assert.doesNotMatch(sw, /airsafe-v9/);
 });
 
 test("fleet rollout handles a room with no purifiers by using the box plan", () => {
@@ -2768,6 +2775,315 @@ test("CSS includes smoke event panel styles with theme-aware colors and 44px tar
   assert.ok(mobileBlock, "mobile block missing");
   assert.ok(mobileBlock[1].includes(".smoke-event-preset-button"), "preset button 44px");
   assert.ok(mobileBlock[1].includes(".smoke-event-scrubber"), "scrubber 44px");
+});
+
+// --- v10: 5-year clean-air TCO and noise-vs-CADR comparator ---
+
+test("TCO module is DOM-free and dual browser or Node compatible", () => {
+  const source = readProjectFile("src/tco_comparator.js");
+  assert.doesNotMatch(source, /document\.|localStorage|fetch\(|XMLHttpRequest/);
+  assert.match(source, /module\.exports/);
+  assert.match(source, /root\.AirSafeTCO/);
+});
+
+test("TCO module has zero innerHTML and zero Math.random", () => {
+  const source = readProjectFile("src/tco_comparator.js");
+  assert.doesNotMatch(source, /innerHTML/);
+  assert.doesNotMatch(source, /Math\.random/);
+});
+
+test("all src files have zero innerHTML and zero Math.random", () => {
+  for (const file of ["src/air_engine.js", "src/tco_comparator.js", "src/app.js"]) {
+    const source = readProjectFile(file);
+    assert.doesNotMatch(source, /innerHTML/, file);
+    assert.doesNotMatch(source, /Math\.random/, file);
+  }
+});
+
+test("TCO options: exactly 3 with expected identities and planning values", () => {
+  const options = tco.getOptions();
+  assert.equal(options.length, 3);
+  assert.deepEqual(options.map((o) => o.id), ["commercial_hepa", "diy_corsi_rosenthal", "hvac_merv13"]);
+  const hepa = tco.getOption("commercial_hepa");
+  assert.equal(hepa.cadrCfm, 240);
+  assert.equal(hepa.watts, 60);
+  assert.equal(hepa.upfrontCost, 220);
+  assert.equal(hepa.replacementFilterCost, 60);
+  assert.equal(hepa.normalIntervalMonths, 12);
+  assert.equal(hepa.smokeIntervalMonths, 6);
+  assert.equal(hepa.noiseDba, 52);
+  const cr = tco.getOption("diy_corsi_rosenthal");
+  assert.equal(cr.cadrCfm, 450);
+  assert.equal(cr.watts, 75);
+  assert.equal(cr.upfrontCost, 65);
+  assert.equal(cr.replacementFilterCost, 40);
+  assert.equal(cr.normalIntervalMonths, 6);
+  assert.equal(cr.smokeIntervalMonths, 3);
+  assert.equal(cr.noiseDba, 62);
+  const hvac = tco.getOption("hvac_merv13");
+  assert.equal(hvac.cadrCfm, 200);
+  assert.equal(hvac.watts, 0);
+  assert.equal(hvac.upfrontCost, 40);
+  assert.equal(hvac.replacementFilterCost, 20);
+  assert.equal(hvac.normalIntervalMonths, 3);
+  assert.equal(hvac.smokeIntervalMonths, 1);
+  assert.equal(hvac.noiseDba, 48);
+});
+
+test("TCO scenarios: exactly 4 with expected identities", () => {
+  const scenarios = tco.getScenarios();
+  assert.equal(scenarios.length, 4);
+  assert.deepEqual(scenarios.map((s) => s.id), [
+    "standard-classroom",
+    "smoke-season-family-room",
+    "quiet-bedroom-night",
+    "tight-budget-starter"
+  ]);
+  const smoke = tco.getScenario("smoke-season-family-room");
+  assert.equal(smoke.smokeSeason, true);
+  assert.equal(smoke.hoursPerDay, 12);
+  const standard = tco.getScenario("standard-classroom");
+  assert.equal(standard.smokeSeason, false);
+  assert.equal(standard.hoursPerDay, 7);
+});
+
+test("TCO replacement count handles exact 5-year interval boundaries", () => {
+  assert.equal(tco.replacementCount(60, 6), 9);
+  assert.equal(tco.replacementCount(60, 12), 4);
+  assert.equal(tco.replacementCount(60, 3), 19);
+  assert.equal(tco.replacementCount(60, 1), 59);
+  assert.equal(tco.replacementCount(0, 6), 0);
+});
+
+test("5-year TCO math is exact for commercial HEPA under standard classroom", () => {
+  const scenario = tco.getScenario("standard-classroom");
+  const entry = tco.computeOptionTCO("commercial_hepa", scenario);
+  assert.equal(entry.filterReplacements, 4);
+  assertClose(entry.upfrontCost, 220, 1e-9);
+  assertClose(entry.filterCost, 240, 1e-9);
+  assertClose(entry.electricityKwh, (60 * 7 * 365 * 5) / 1000, 1e-9);
+  assertClose(entry.electricityCost, entry.electricityKwh * 0.14, 1e-9);
+  assertClose(entry.totalCost, 220 + 240 + entry.electricityCost, 1e-9);
+  assertClose(entry.costPer100Cfm, (entry.totalCost * 100) / 240, 1e-9);
+});
+
+test("5-year TCO math is exact for DIY CR box under standard classroom", () => {
+  const scenario = tco.getScenario("standard-classroom");
+  const entry = tco.computeOptionTCO("diy_corsi_rosenthal", scenario);
+  assert.equal(entry.filterReplacements, 9);
+  assertClose(entry.upfrontCost, 65, 1e-9);
+  assertClose(entry.filterCost, 360, 1e-9);
+  assertClose(entry.electricityKwh, (75 * 7 * 365 * 5) / 1000, 1e-9);
+  assertClose(entry.totalCost, 65 + 360 + entry.electricityCost, 1e-9);
+});
+
+test("5-year TCO math is exact for HVAC MERV-13 under standard classroom", () => {
+  const scenario = tco.getScenario("standard-classroom");
+  const entry = tco.computeOptionTCO("hvac_merv13", scenario);
+  assert.equal(entry.filterReplacements, 19);
+  assertClose(entry.upfrontCost, 40, 1e-9);
+  assertClose(entry.filterCost, 380, 1e-9);
+  assertClose(entry.electricityKwh, 0, 1e-9);
+  assertClose(entry.electricityCost, 0, 1e-9);
+  assertClose(entry.totalCost, 420, 1e-9);
+});
+
+test("smoke-season cadence accelerates filter replacement for all options", () => {
+  const normal = tco.getScenario("standard-classroom");
+  const smoke = tco.getScenario("smoke-season-family-room");
+  const hepaNormal = tco.computeOptionTCO("commercial_hepa", normal);
+  const hepaSmoke = tco.computeOptionTCO("commercial_hepa", smoke);
+  assert.equal(hepaNormal.intervalMonths, 12);
+  assert.equal(hepaSmoke.intervalMonths, 6);
+  assert.equal(hepaNormal.filterReplacements, 4);
+  assert.equal(hepaSmoke.filterReplacements, 9);
+  assert.ok(hepaSmoke.filterCost > hepaNormal.filterCost);
+  const crNormal = tco.computeOptionTCO("diy_corsi_rosenthal", normal);
+  const crSmoke = tco.computeOptionTCO("diy_corsi_rosenthal", smoke);
+  assert.equal(crNormal.intervalMonths, 6);
+  assert.equal(crSmoke.intervalMonths, 3);
+  assert.equal(crNormal.filterReplacements, 9);
+  assert.equal(crSmoke.filterReplacements, 19);
+  const hvacNormal = tco.computeOptionTCO("hvac_merv13", normal);
+  const hvacSmoke = tco.computeOptionTCO("hvac_merv13", smoke);
+  assert.equal(hvacNormal.intervalMonths, 3);
+  assert.equal(hvacSmoke.intervalMonths, 1);
+  assert.equal(hvacNormal.filterReplacements, 19);
+  assert.equal(hvacSmoke.filterReplacements, 59);
+});
+
+test("cumulative costs by year end exactly at the 5-year total for every option", () => {
+  for (const scenarioId of ["standard-classroom", "smoke-season-family-room", "quiet-bedroom-night", "tight-budget-starter"]) {
+    const scenario = tco.getScenario(scenarioId);
+    for (const optionId of tco.TCO_OPTION_IDS) {
+      const cumulative = tco.cumulativeCostsByYear(optionId, scenario);
+      const entry = tco.computeOptionTCO(optionId, scenario);
+      assert.equal(cumulative.length, 6, `${optionId} ${scenarioId} length`);
+      assertClose(cumulative[0].cumulative, entry.upfrontCost, 1e-6, `${optionId} ${scenarioId} year 0`);
+      assertClose(cumulative[5].cumulative, entry.totalCost, 1e-6, `${optionId} ${scenarioId} year 5`);
+      for (let i = 1; i < cumulative.length; i += 1) {
+        assert.ok(cumulative[i].cumulative >= cumulative[i - 1].cumulative, `${optionId} ${scenarioId} year ${i} monotonic`);
+      }
+    }
+  }
+});
+
+test("annual CADR per dollar is exact and deterministic", () => {
+  const scenario = tco.getScenario("standard-classroom");
+  const entry = tco.computeOptionTCO("diy_corsi_rosenthal", scenario);
+  const annual = tco.annualCadrPerDollarByYear("diy_corsi_rosenthal", scenario);
+  assert.equal(annual.length, 6);
+  // Year 0 uses upfront cost alone.
+  assertClose(annual[0].cadrPerDollar, 450 / 65, 1e-9);
+  // The 5-year annualized CADR per dollar matches the entry value.
+  assertClose(entry.annualCadrPerDollar, 450 / (entry.totalCost / 5), 1e-9);
+});
+
+test("compareOptions returns all entries with cheapest, highest CADR, and quietest flags", () => {
+  const scenario = tco.getScenario("standard-classroom");
+  const comparison = tco.compareOptions(scenario);
+  assert.equal(comparison.entries.length, 3);
+  assert.equal(comparison.years, 5);
+  assert.equal(comparison.cheapestOptionId, "hvac_merv13");
+  assert.equal(comparison.highestCadrOptionId, "diy_corsi_rosenthal");
+  assert.equal(comparison.quietestOptionId, "hvac_merv13");
+  assert.ok(comparison.cumulative.commercial_hepa);
+  assert.ok(comparison.cumulative.diy_corsi_rosenthal);
+  assert.ok(comparison.cumulative.hvac_merv13);
+  assert.ok(comparison.annualCadrPerDollar.commercial_hepa);
+});
+
+test("TCO comparison is deterministic: same input gives identical output", () => {
+  const scenario = tco.getScenario("smoke-season-family-room");
+  const a = tco.compareOptions(scenario);
+  const b = tco.compareOptions(scenario);
+  assert.deepEqual(a.entries, b.entries);
+  assert.deepEqual(a.cumulative, b.cumulative);
+});
+
+test("TCO CSV export has correct header and OWASP-safe cells", () => {
+  const scenario = tco.getScenario("standard-classroom");
+  const comparison = tco.compareOptions(scenario);
+  const csv = tco.exportTcoCsv(comparison);
+  const lines = csv.trimEnd().split("\n");
+  assert.equal(lines.length, 4); // header + 3 option rows
+  assert.match(lines[0], /^option,kind,cadr_cfm,watts,noise_dba,/);
+  assert.match(lines[0], /total_cost_5y_usd/);
+  assert.match(lines[0], /annual_cadr_per_dollar/);
+  for (const line of lines) {
+    for (const cell of line.split(",")) {
+      const trimmed = cell.trim().replace(/^"/, "").replace(/"$/, "");
+      assert.doesNotMatch(trimmed, /^[=+@]/, `cell must not start with formula prefix: ${cell}`);
+    }
+  }
+});
+
+test("TCO CSV escape neutralizes OWASP formula injection", () => {
+  for (const dangerous of ["=1+1", "+cmd", "-2+3", "@SUM(A1:A2)", "\t=cmd", "\r=cmd", "\n=cmd", " =cmd"]) {
+    const escaped = tco.csvEscape(dangerous);
+    const unwrapped = escaped.startsWith('"') && escaped.endsWith('"') ? escaped.slice(1, -1) : escaped;
+    assert.equal(unwrapped.startsWith("'"), true, JSON.stringify(dangerous));
+  }
+  assert.equal(tco.csvEscape(42), "42");
+  assert.equal(tco.csvEscape(-3.5), "-3.5");
+  assert.equal(tco.csvEscape(0.16), "0.16");
+  assert.equal(tco.csvEscape("plain"), "plain");
+});
+
+test("TCO CSV export requires a valid comparison", () => {
+  assert.throws(() => tco.exportTcoCsv(null), /TCO comparison/);
+  assert.throws(() => tco.exportTcoCsv({}), /TCO comparison/);
+});
+
+test("TCO print content includes all required summary lines", () => {
+  const scenario = tco.getScenario("standard-classroom");
+  const comparison = tco.compareOptions(scenario);
+  const content = tco.tcoPrintContent(comparison);
+  assert.equal(content.title, "5-Year Clean-Air Total Cost of Ownership");
+  const text = content.items.join(" ");
+  assert.match(text, /Commercial True HEPA/);
+  assert.match(text, /DIY Corsi-Rosenthal/);
+  assert.match(text, /HVAC MERV-13/);
+  assert.match(text, /planning assumptions/);
+  assert.match(text, /dBA/);
+});
+
+test("TCO print content requires a valid comparison", () => {
+  assert.throws(() => tco.tcoPrintContent(null), /TCO comparison/);
+  assert.throws(() => tco.tcoPrintContent({}), /TCO comparison/);
+});
+
+test("TCO computeOptionTCO rejects unknown option and invalid runtime", () => {
+  const scenario = tco.getScenario("standard-classroom");
+  assert.throws(() => tco.computeOptionTCO("nonexistent", scenario), /Unknown TCO option/);
+  assert.throws(() => tco.computeOptionTCO("commercial_hepa", { hoursPerDay: 0 }), /runtime/);
+  assert.throws(() => tco.computeOptionTCO("commercial_hepa", { hoursPerDay: 25 }), /runtime/);
+  assert.throws(() => tco.computeOptionTCO("commercial_hepa", { electricityRatePerKwh: -1 }), /Electricity rate/);
+  assert.throws(() => tco.computeOptionTCO("commercial_hepa", { electricityRatePerKwh: 3 }), /Electricity rate/);
+});
+
+test("TCO UI elements exist in the HTML", () => {
+  const html = readProjectFile("index.html");
+  for (const id of [
+    "tcoScenarios",
+    "tcoSummaryGrid",
+    "tcoCumulativeChart",
+    "tcoCadrChart",
+    "tcoNoiseDisclosure",
+    "tcoNote",
+    "downloadTcoCsvButton"
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), id);
+  }
+  assert.match(html, /5-Year Clean-Air Cost and Noise Comparator/);
+  assert.match(html, /<script src="src\/tco_comparator\.js"><\/script>/);
+});
+
+test("app wires TCO controls with zero unsafe innerHTML", () => {
+  const app = readProjectFile("src/app.js");
+  assert.match(app, /window\.AirSafeTCO/);
+  assert.match(app, /renderTcoScenarioButtons/);
+  assert.match(app, /renderTcoSummary/);
+  assert.match(app, /renderTcoCumulativeChart/);
+  assert.match(app, /renderTcoCadrChart/);
+  assert.match(app, /renderTcoNoiseDisclosure/);
+  assert.match(app, /bindTcoControls/);
+  assert.match(app, /updateTco/);
+  assert.match(app, /tco\.compareOptions/);
+  assert.match(app, /tco\.exportTcoCsv/);
+  assert.match(app, /tco\.tcoPrintContent/);
+  assert.match(app, /tco-scenario-button/);
+  assert.match(app, /downloadTcoCsvButton/);
+  assert.doesNotMatch(app, /innerHTML/);
+});
+
+test("CSS includes TCO panel styles with theme-aware colors and 44px targets", () => {
+  const css = readProjectFile("styles.css");
+  assert.match(css, /\.tco-panel/);
+  assert.match(css, /\.tco-scenario-button/);
+  assert.match(css, /\.tco-summary-grid/);
+  assert.match(css, /\.tco-summary-card/);
+  assert.match(css, /\.tco-line-hepa/);
+  assert.match(css, /\.tco-line-cr/);
+  assert.match(css, /\.tco-line-hvac/);
+  assert.match(css, /\.tco-bar-hepa/);
+  assert.match(css, /\.tco-bar-cr/);
+  assert.match(css, /\.tco-bar-hvac/);
+  assert.match(css, /\.tco-noise-disclosure/);
+  assert.match(css, /\.tco-badge-cheapest/);
+  // Dark theme overrides for HEPA line contrast.
+  const darkBlock = css.slice(css.indexOf('[data-theme="dark"]'));
+  assert.match(darkBlock, /tco-line-hepa/);
+  // 44px touch targets in the coarse-pointer block.
+  const mobileBlock = css.match(/@media \(max-width: 640px\), \(pointer: coarse\) \{([\s\S]*?)\n\}/);
+  assert.ok(mobileBlock, "mobile block missing");
+  assert.ok(mobileBlock[1].includes(".tco-scenario-button"), "TCO scenario button 44px");
+});
+
+test("TCO module has zero em dashes and zero en dashes", () => {
+  const dashPattern = new RegExp("[\\u2013\\u2014]");
+  const source = readProjectFile("src/tco_comparator.js");
+  assert.equal(dashPattern.test(source), false);
 });
 
 // Helper: encode a string to base64url for crafting test payloads.

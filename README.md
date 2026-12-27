@@ -19,6 +19,7 @@ It runs as plain HTML, CSS, and JavaScript with zero npm dependencies, zero exte
 - Compares five-year commercial HEPA and Corsi-Rosenthal ownership costs per 100 CFM, including replacement filters and electricity.
 - Plans a multi-room school fleet rollout for 1 to 60 classrooms with a budget cap. Computes DIY Corsi-Rosenthal versus commercial HEPA upfront cost, year-by-year filter and electricity cost, total 5-year cost, exact dollar savings, and how many rooms fit inside the budget, all derived from the active room's exact CADR and unit counts. Renders an inline SVG 5-year cumulative cost chart and includes the summary in the print card and CSV export.
 - Simulates a full 24-hour smoke event with four realistic presets (Wildfire Plume Surge, Overnight Inversion Trap, Rush-Hour Traffic Corridor, Extreme Smoke Day). Uses exact closed-form exponential step integration of the same mass-balance ODE across 24 hourly steps, comparing outdoor PM2.5, indoor PM2.5 with windows closed only, and indoor PM2.5 with the active filtration plan. Renders a pure-DOM SVG curve chart with EPA Good (9.0) and Unhealthy (55.5) threshold guides, an interactive hour scrubber with keyboard support and an aria-live readout, and three live telemetry cards: peak indoor PM2.5 avoided, 24-hour cumulative exposure avoided in µg·h/m³ and percent, and time to return below 9.0 µg/m³ after the plume subsides (honestly showing "Stays above 9.0" when it does not clear). Exports an OWASP-safe CSV of the full timeline and includes a concise summary in the print card.
+- Compares three clean-air options over a 5-year horizon in a deterministic Total Cost of Ownership (TCO) and noise-vs-CADR comparator: Commercial True HEPA, DIY Corsi-Rosenthal MERV-13 Box, and HVAC MERV-13 Upgrade. Computes exact upfront cost, replacement filter cadence (normal versus accelerated wildfire-smoke season), electricity draw from watts times hours times kWh rate, exact CADR delivery, cost per 100 CFM, and annual CADR per dollar. Includes four clickable scenario presets (Standard Classroom, Smoke-Season Family Room, Quiet Bedroom Night Mode, Tight Budget Starter), honest acoustic dBA trade-off disclosure beside every figure, pure-DOM SVG cumulative-cost and annual-CADR-per-dollar charts, OWASP-safe CSV export, and a beforeprint summary. All figures are planning assumptions, not vendor quotes or lab measurements.
 - Includes a step-by-step Corsi-Rosenthal box shopping, assembly, cardboard shroud, and fan-safety checklist.
 - Estimates effective inhaled PM2.5 and equivalent AQI for no mask, cloth, surgical, well-fitted KN95, and fit-tested N95 masks.
 - Exports a CSV time series, CSV commercial-versus-DIY cost comparison, CSV multi-room fleet rollout budget, Markdown action brief, and strictly validated JSON backup.
@@ -38,7 +39,7 @@ For local HTTP opening, run any simple static server in this folder. One zero-de
 python3 -m http.server 8765 --bind 127.0.0.1
 ```
 
-Then open the local server address shown by Python. When served over HTTP, `sw.js` caches the app shell in the versioned `airsafe-v9` cache for repeat offline visits, reading and writing only that named cache.
+Then open the local server address shown by Python. When served over HTTP, `sw.js` caches the app shell in the versioned `airsafe-v10` cache for repeat offline visits, reading and writing only that named cache.
 
 ## Testing
 
@@ -58,7 +59,7 @@ Syntax checks:
 npm run check
 ```
 
-The tests use only the built-in Node test runner. There are no dependencies to install. The suite currently runs 214 tests, all passing, and `npm run check` syntax-checks all 4 JavaScript files (engine, app, service worker, and tests).
+The tests use only the built-in Node test runner. There are no dependencies to install. The suite currently runs 240 tests, all passing, and `npm run check` syntax-checks all 5 JavaScript files (engine, TCO comparator, app, service worker, and tests).
 
 ## Model summary
 
@@ -123,6 +124,9 @@ Electricity and runtime can be changed in the interface or the JSON backup. Cust
 | Candle 2,500 and incense 9,000 µg per hour | Assumptions. The same review supports only the order: cooking highest, then incense, then candles. |
 | Outdoor recess bands | [Washington State Department of Health guide 334-332](https://doh.wa.gov/sites/default/files/legacy/Documents/Pubs//334-332.pdf), 15 minutes to 1 hour of activity. Other states and districts may differ. |
 | Building leakage, penetration, and deposition | Planning assumptions that can be changed in the app. |
+| TCO comparator: commercial HEPA 240 CFM, 60 W, $220 upfront, $60 filter per 12 months (6 months in smoke season), 52 dBA | Planning assumptions aligned with the medium living-room HEPA preset above. Noise is a typical A-weighted level at one meter, not a lab measurement. |
+| TCO comparator: DIY Corsi-Rosenthal 450 CFM, 75 W, $65 upfront, $40 filter set per 6 months (3 months in smoke season), 62 dBA | Planning assumptions aligned with the CR box preset above. Box fans are louder than commercial units; the dBA figure is a typical planning value, not a measurement. |
+| TCO comparator: HVAC MERV-13 upgrade 200 CFM, 0 incremental W, $40 upfront, $20 filter per 3 months (1 month in smoke season), 48 dBA | Planning assumptions. Zero incremental watts because the existing blower already runs for heating and cooling. CADR depends on the actual system airflow. Noise is a typical register-level planning value. |
 
 The [Corsi-Rosenthal Foundation](https://corsirosenthalfoundation.org/) has build instructions and background on the boxes.
 

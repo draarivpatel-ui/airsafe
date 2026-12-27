@@ -2,6 +2,7 @@
   "use strict";
 
   const engine = window.AirSafeEngine;
+  const tco = window.AirSafeTCO;
   const SVG_NS = "http://www.w3.org/2000/svg";
   const STORAGE_KEY = "airsafe-state-v2";
   const OLD_STORAGE_KEY = "airsafe-state-v1";
@@ -105,7 +106,14 @@
     smokeEventScrubber: document.getElementById("smokeEventScrubber"),
     smokeEventScrubberReadout: document.getElementById("smokeEventScrubberReadout"),
     smokeEventTelemetry: document.getElementById("smokeEventTelemetry"),
-    downloadSmokeEventCsvButton: document.getElementById("downloadSmokeEventCsvButton")
+    downloadSmokeEventCsvButton: document.getElementById("downloadSmokeEventCsvButton"),
+    tcoScenarios: document.getElementById("tcoScenarios"),
+    tcoSummaryGrid: document.getElementById("tcoSummaryGrid"),
+    tcoCumulativeChart: document.getElementById("tcoCumulativeChart"),
+    tcoCadrChart: document.getElementById("tcoCadrChart"),
+    tcoNoiseDisclosure: document.getElementById("tcoNoiseDisclosure"),
+    tcoNote: document.getElementById("tcoNote"),
+    downloadTcoCsvButton: document.getElementById("downloadTcoCsvButton")
   };
 
   let state = {
@@ -123,6 +131,8 @@
   let currentSmokeEvent = null;
   let activeSmokeEventId = engine.DEFAULT_SMOKE_EVENT_ID;
   let smokeEventScrubberHour = 0;
+  let currentTcoComparison = null;
+  let activeTcoScenarioId = tco.DEFAULT_SCENARIO_ID;
 
   function clone(value) {
     return JSON.parse(JSON.stringify(value));
@@ -892,6 +902,15 @@
     } catch (error) {
       // The core brief still prints even if the smoke event summary cannot be computed.
     }
+    // v10: append the 5-year TCO comparator summary.
+    try {
+      if (currentTcoComparison) {
+        const tcoContent = tco.tcoPrintContent(currentTcoComparison);
+        appendPrintSection(tcoContent.title, tcoContent.items);
+      }
+    } catch (error) {
+      // The core brief still prints even if the TCO summary cannot be computed.
+    }
   }
 
   function renderPrintError(message) {
@@ -1547,6 +1566,200 @@
     renderSmokeEvent();
   }
 
+  // --- v10: 5-year clean-air TCO and noise-vs-CADR comparator ---
+
+  function renderTcoScenarioButtons() {
+    clearNode(elements.tcoScenarios);
+    for (const scenario of tco.getScenarios()) {
+      const button = makeElement("button", "tco-scenario-button");
+      button.type = "button";
+      button.dataset.scenario = scenario.id;
+      button.setAttribute("aria-pressed", activeTcoScenarioId === scenario.id ? "true" : "false");
+      button.appendChild(makeElement("strong", null, scenario.label));
+      button.appendChild(makeElement("small", null, scenario.description));
+      elements.tcoScenarios.appendChild(button);
+    }
+  }
+
+  function renderTcoSummary(comparison) {
+    clearNode(elements.tcoSummaryGrid);
+    for (const entry of comparison.entries) {
+      const card = makeElement("article", "tco-summary-card");
+      card.appendChild(makeElement("h3", null, entry.label));
+      const big = makeElement("strong", "tco-summary-big", formatMoney(entry.totalCost));
+      card.appendChild(big);
+      const cadence = entry.smokeSeason ? "smoke-season" : "normal";
+      const lines = [
+        `${formatNumber(entry.cadrCfm, 0)} CFM at about ${entry.noiseDba} dBA.`,
+        `Upfront ${formatMoney(entry.upfrontCost)}, filters ${formatMoney(entry.filterCost)} (${entry.filterReplacements} replacements, ${cadence} cadence), electricity ${formatMoney(entry.electricityCost)}.`,
+        `${formatMoney(entry.costPer100Cfm)} per 100 CFM over 5 years.`,
+        `${formatNumber(entry.annualCadrPerDollar, 2)} CFM per dollar per year.`
+      ];
+      for (const line of lines) {
+        card.appendChild(makeElement("span", null, line));
+      }
+      if (entry.optionId === comparison.cheapestOptionId) {
+        card.appendChild(makeElement("span", "tco-badge tco-badge-cheapest", "Lowest 5-year cost"));
+      }
+      if (entry.optionId === comparison.highestCadrOptionId) {
+        card.appendChild(makeElement("span", "tco-badge tco-badge-cadr", "Highest CADR"));
+      }
+      if (entry.optionId === comparison.quietestOptionId) {
+        card.appendChild(makeElement("span", "tco-badge tco-badge-quiet", "Quietest"));
+      }
+      elements.tcoSummaryGrid.appendChild(card);
+    }
+  }
+
+  function renderTcoCumulativeChart(comparison) {
+    clearNode(elements.tcoCumulativeChart);
+    const svg = svgElement("svg", {
+      role: "img",
+      "aria-labelledby": "tcoCumulativeChartTitle tcoCumulativeChartDesc",
+      preserveAspectRatio: "xMidYMid meet"
+    });
+    elements.tcoCumulativeChart.appendChild(svg);
+    const { width, fitted, fontSize } = chartLayout(svg, 680);
+    const height = fitted ? 240 : 280;
+    const margin = fitted ? { top: 14, right: 20, bottom: 42, left: 78 } : { top: 22, right: 26, bottom: 42, left: 88 };
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    const plotWidth = width - margin.left - margin.right;
+    const plotHeight = height - margin.top - margin.bottom;
+
+    const optionIds = tco.TCO_OPTION_IDS;
+    const allCumulative = optionIds.map((id) => comparison.cumulative[id]);
+    const maxValue = Math.max(...allCumulative.flat().map((p) => p.cumulative)) * 1.08;
+    const xScale = (year) => margin.left + chartScale(year, 0, tco.TCO_YEARS, 0, plotWidth);
+    const yScale = (value) => margin.top + plotHeight - chartScale(value, 0, maxValue, 0, plotHeight);
+
+    const entryLabels = comparison.entries.map((e) => `${e.shortLabel} ${formatMoney(e.totalCost)}`).join(", ");
+    svg.appendChild(svgElement("title", { id: "tcoCumulativeChartTitle" }, "Five year cumulative cost comparison"));
+    svg.appendChild(svgElement("desc", { id: "tcoCumulativeChartDesc" }, `Over five years under the ${comparison.scenario.label} scenario: ${entryLabels}.`));
+
+    const yTicks = 4;
+    for (let i = 0; i <= yTicks; i += 1) {
+      const value = (maxValue / yTicks) * i;
+      const y = yScale(value);
+      svg.appendChild(svgElement("line", { x1: margin.left, x2: width - margin.right, y1: y, y2: y, "class": "grid-line" }));
+      svg.appendChild(svgElement("text", { x: margin.left - 8, y: y + Math.round(fontSize * 0.33), "text-anchor": "end", "class": "axis-text" }, `$${formatNumber(value, 0)}`));
+    }
+    for (let year = 0; year <= tco.TCO_YEARS; year += 1) {
+      const x = xScale(year);
+      svg.appendChild(svgElement("text", { x, y: height - 16, "text-anchor": "middle", "class": "axis-text" }, year === 0 ? "Buy" : `Yr ${year}`));
+    }
+    svg.appendChild(svgElement("text", { x: margin.left, y: 14, "class": "chart-title-text" }, "Cumulative cost, USD"));
+
+    const lineClasses = { commercial_hepa: "tco-line-hepa", diy_corsi_rosenthal: "tco-line-cr", hvac_merv13: "tco-line-hvac" };
+    const dotClasses = { commercial_hepa: "tco-dot-hepa", diy_corsi_rosenthal: "tco-dot-cr", hvac_merv13: "tco-dot-hvac" };
+    const labelClasses = { commercial_hepa: "tco-label-hepa", diy_corsi_rosenthal: "tco-label-cr", hvac_merv13: "tco-label-hvac" };
+
+    for (const id of optionIds) {
+      const points = comparison.cumulative[id];
+      const entry = comparison.entries.find((e) => e.optionId === id);
+      const path = points.map((point, index) => `${index === 0 ? "M" : "L"}${roundTo(xScale(point.year), 2)},${roundTo(yScale(point.cumulative), 2)}`).join(" ");
+      svg.appendChild(svgElement("path", { d: path, "class": lineClasses[id] }));
+      const end = points[points.length - 1];
+      svg.appendChild(svgElement("circle", { cx: xScale(end.year), cy: yScale(end.cumulative), r: 5, "class": dotClasses[id] }));
+      const labelY = Math.max(margin.top + fontSize, yScale(end.cumulative) - 10);
+      svg.appendChild(svgElement("text", { x: xScale(end.year) - 6, y: labelY, "text-anchor": "end", "class": labelClasses[id] }, `${entry.shortLabel} ${formatMoney(end.cumulative)}`));
+    }
+
+    const legendY = height - 2;
+    let legendX = margin.left;
+    for (const id of optionIds) {
+      const entry = comparison.entries.find((e) => e.optionId === id);
+      svg.appendChild(svgElement("line", { x1: legendX, x2: legendX + 18, y1: legendY - 4, y2: legendY - 4, "class": lineClasses[id] }));
+      svg.appendChild(svgElement("text", { x: legendX + 24, y: legendY, "class": "axis-text" }, entry.shortLabel));
+      legendX += 24 + (entry.shortLabel.length * 7) + 20;
+    }
+  }
+
+  function renderTcoCadrChart(comparison) {
+    clearNode(elements.tcoCadrChart);
+    const svg = svgElement("svg", {
+      role: "img",
+      "aria-labelledby": "tcoCadrChartTitle tcoCadrChartDesc",
+      preserveAspectRatio: "xMidYMid meet"
+    });
+    elements.tcoCadrChart.appendChild(svg);
+    const { width, fitted, fontSize } = chartLayout(svg, 680);
+    const height = fitted ? 234 : 260;
+    const margin = fitted ? { top: 12, right: 72, bottom: 38, left: 138 } : { top: 22, right: 86, bottom: 38, left: 142 };
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    const plotWidth = width - margin.left - margin.right;
+
+    const rows = comparison.entries.map((entry) => ({
+      label: entry.shortLabel,
+      sublabel: `${formatNumber(entry.cadrCfm, 0)} CFM, ${entry.noiseDba} dBA`,
+      value: entry.annualCadrPerDollar,
+      className: entry.kind
+    }));
+    const maxValue = Math.max(...rows.map((row) => row.value)) * 1.12;
+    const rowHeight = 58;
+
+    const descParts = rows.map((row) => `${row.label} delivers ${formatNumber(row.value, 2)} CFM per dollar per year`);
+    svg.appendChild(svgElement("title", { id: "tcoCadrChartTitle" }, "Annual CADR per dollar comparison"));
+    svg.appendChild(svgElement("desc", { id: "tcoCadrChartDesc" }, `${descParts.join(". ")}. Noise trade-off is disclosed beside each bar.`));
+
+    if (!fitted) {
+      svg.appendChild(svgElement("text", { x: margin.left, y: 14, "class": "chart-title-text" }, "Annual clean-air delivery per dollar, CFM per dollar per year"));
+    }
+    const barClasses = { commercial: "tco-bar-hepa", diy: "tco-bar-cr", hvac: "tco-bar-hvac" };
+    rows.forEach((row, index) => {
+      const y = margin.top + 18 + index * rowHeight;
+      const barWidth = (row.value / maxValue) * plotWidth;
+      svg.appendChild(svgElement("text", { x: margin.left - 10, y: y + 17, "text-anchor": "end", "class": "chart-label" }, row.label));
+      svg.appendChild(svgElement("text", { x: margin.left - 10, y: y + 34, "text-anchor": "end", "class": "axis-text" }, row.sublabel));
+      svg.appendChild(svgElement("rect", { x: margin.left, y, width: barWidth, height: 34, "class": `tco-bar ${barClasses[row.className]}` }));
+      svg.appendChild(svgElement("text", { x: margin.left + barWidth + 8, y: y + 23, "class": "cost-value" }, formatNumber(row.value, 2)));
+    });
+    const axisY = margin.top + 18 + rows.length * rowHeight - 8;
+    svg.appendChild(svgElement("line", { x1: margin.left, x2: width - margin.right, y1: axisY, y2: axisY, "class": "grid-line" }));
+    for (let i = 0; i <= 2; i += 1) {
+      const value = (maxValue / 2) * i;
+      const x = margin.left + (value / maxValue) * plotWidth;
+      svg.appendChild(svgElement("text", { x, y: axisY + 20, "text-anchor": "middle", "class": "axis-text" }, formatNumber(value, 1)));
+    }
+  }
+
+  function renderTcoNoiseDisclosure(comparison) {
+    clearNode(elements.tcoNoiseDisclosure);
+    const note = makeElement("div", "tco-noise-note");
+    note.appendChild(makeElement("strong", null, "Noise trade-off disclosure. "));
+    for (const entry of comparison.entries) {
+      const line = makeElement("p", null, `${entry.label}: ${entry.noiseNote}`);
+      note.appendChild(line);
+    }
+    note.appendChild(makeElement("p", "tco-noise-footnote", "All cost, CADR, and noise figures are deterministic planning assumptions, not vendor quotes or lab measurements. Filter intervals shorten during wildfire smoke season."));
+    elements.tcoNoiseDisclosure.appendChild(note);
+  }
+
+  function renderTco() {
+    if (!currentTcoComparison) {
+      clearNode(elements.tcoSummaryGrid);
+      clearNode(elements.tcoCumulativeChart);
+      clearNode(elements.tcoCadrChart);
+      clearNode(elements.tcoNoiseDisclosure);
+      elements.tcoNote.textContent = "waiting for valid input";
+      return;
+    }
+    elements.tcoNote.textContent = currentTcoComparison.scenario.label;
+    renderTcoSummary(currentTcoComparison);
+    renderTcoCumulativeChart(currentTcoComparison);
+    renderTcoCadrChart(currentTcoComparison);
+    renderTcoNoiseDisclosure(currentTcoComparison);
+  }
+
+  function updateTco() {
+    try {
+      const scenario = tco.getScenario(activeTcoScenarioId) || tco.getScenario(tco.DEFAULT_SCENARIO_ID);
+      currentTcoComparison = tco.compareOptions(scenario);
+    } catch (error) {
+      currentTcoComparison = null;
+    }
+    renderTco();
+  }
+
   function renderMasks(result) {
     clearNode(elements.maskGrid);
     const indoorPm25 = result.end.filteredPm25;
@@ -1641,6 +1854,13 @@
     elements.smokeEventChart.appendChild(errorNote("Smoke event simulator paused", message));
     clearNode(elements.smokeEventTelemetry);
     elements.smokeEventNote.textContent = "waiting for valid input";
+    currentTcoComparison = null;
+    clearNode(elements.tcoSummaryGrid);
+    elements.tcoSummaryGrid.appendChild(errorNote("TCO comparator paused", "Fix the planner inputs to compare five-year costs."));
+    clearNode(elements.tcoCumulativeChart);
+    clearNode(elements.tcoCadrChart);
+    clearNode(elements.tcoNoiseDisclosure);
+    elements.tcoNote.textContent = "waiting for valid input";
     renderPrintError("Fix the planner inputs before printing an action brief.");
   }
 
@@ -1656,6 +1876,10 @@
     if (currentSmokeEvent) {
       renderSmokeEventChart(currentSmokeEvent);
     }
+    if (currentTcoComparison) {
+      renderTcoCumulativeChart(currentTcoComparison);
+      renderTcoCadrChart(currentTcoComparison);
+    }
   }
 
   function renderAll() {
@@ -1669,6 +1893,7 @@
     renderMasks(currentResult);
     renderFleetRollout(currentFleetPlan);
     renderSmokeEvent();
+    renderTco();
   }
 
   function updateModel() {
@@ -1693,6 +1918,7 @@
         electricityRatePerKwh: state.input.electricityRatePerKwh
       });
       updateSmokeEvent();
+      updateTco();
       renderAll();
       if (!state.activeScenario) {
         setMessage("Custom plan autosaved locally.", "success");
@@ -1906,6 +2132,30 @@
     });
   }
 
+  function bindTcoControls() {
+    elements.tcoScenarios.addEventListener("click", (event) => {
+      const button = event.target.closest(".tco-scenario-button");
+      if (!button) {
+        return;
+      }
+      activeTcoScenarioId = button.dataset.scenario;
+      for (const node of Array.from(elements.tcoScenarios.childNodes || [])) {
+        if (node.dataset && node.dataset.scenario !== undefined) {
+          node.setAttribute("aria-pressed", node.dataset.scenario === activeTcoScenarioId ? "true" : "false");
+        }
+      }
+      updateTco();
+    });
+    elements.downloadTcoCsvButton.addEventListener("click", () => {
+      if (!currentTcoComparison) {
+        setMessage("Fix the input problem before exporting.", "error");
+        return;
+      }
+      downloadBlob("airsafe-tco-5year.csv", "text/csv;charset=utf-8", tco.exportTcoCsv(currentTcoComparison));
+      setMessage("5-year TCO CSV downloaded.", "success");
+    });
+  }
+
   function bindThemeAndPrint() {
     elements.themeToggle.addEventListener("click", () => {
       const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
@@ -1979,11 +2229,13 @@
     renderFleetControls();
     renderScenarioButtons();
     renderSmokeEventPresetButtons();
+    renderTcoScenarioButtons();
     renderChecklist();
     bindSimpleControls();
     bindFleetControls();
     bindScenarioControls();
     bindSmokeEventControls();
+    bindTcoControls();
     bindExportControls();
     bindThemeAndPrint();
     bindResize();

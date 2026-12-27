@@ -265,6 +265,21 @@
           </div>
         </section>
 
+        <section class="panel tco-panel" aria-labelledby="tco-heading">
+          <div class="panel-heading">
+            <h2 id="tco-heading">5-Year Clean-Air Cost and Noise Comparator</h2>
+            <span class="chart-note" id="tcoNote">-</span>
+          </div>
+          <div class="tco-scenarios" id="tcoScenarios" role="group" aria-label="TCO scenario presets"></div>
+          <div class="tco-summary-grid" id="tcoSummaryGrid"></div>
+          <div class="chart-wrap slim-chart" id="tcoCumulativeChart"></div>
+          <div class="chart-wrap slim-chart" id="tcoCadrChart"></div>
+          <div class="tco-noise-disclosure" id="tcoNoiseDisclosure"></div>
+          <div class="tco-actions">
+            <button class="button button-secondary" type="button" id="downloadTcoCsvButton">CSV 5-year TCO</button>
+          </div>
+        </section>
+
         <section class="panel masks-panel" aria-labelledby="masks-heading">
           <div class="panel-heading">
             <h2 id="masks-heading">Mask protection estimator</h2>
@@ -300,6 +315,7 @@
   </main>
 
   <script src="src/air_engine.js"></script>
+  <script src="src/tco_comparator.js"></script>
   <script src="src/app.js"></script>
 </body>
 </html>
