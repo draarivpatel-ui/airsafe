@@ -18,6 +18,7 @@ It runs as plain HTML, CSS, and JavaScript with zero npm dependencies, zero exte
 - Reports steady-state PM2.5, equivalent clean-air changes per hour, first time to the Good and Moderate thresholds, end-of-run concentration, and percent reduction compared with the same room without filtration.
 - Compares five-year commercial HEPA and Corsi-Rosenthal ownership costs per 100 CFM, including replacement filters and electricity.
 - Plans a multi-room school fleet rollout for 1 to 60 classrooms with a budget cap. Computes DIY Corsi-Rosenthal versus commercial HEPA upfront cost, year-by-year filter and electricity cost, total 5-year cost, exact dollar savings, and how many rooms fit inside the budget, all derived from the active room's exact CADR and unit counts. Renders an inline SVG 5-year cumulative cost chart and includes the summary in the print card and CSV export.
+- Simulates a full 24-hour smoke event with four realistic presets (Wildfire Plume Surge, Overnight Inversion Trap, Rush-Hour Traffic Corridor, Extreme Smoke Day). Uses exact closed-form exponential step integration of the same mass-balance ODE across 24 hourly steps, comparing outdoor PM2.5, indoor PM2.5 with windows closed only, and indoor PM2.5 with the active filtration plan. Renders a pure-DOM SVG curve chart with EPA Good (9.0) and Unhealthy (55.5) threshold guides, an interactive hour scrubber with keyboard support and an aria-live readout, and three live telemetry cards: peak indoor PM2.5 avoided, 24-hour cumulative exposure avoided in µg·h/m³ and percent, and time to return below 9.0 µg/m³ after the plume subsides (honestly showing "Stays above 9.0" when it does not clear). Exports an OWASP-safe CSV of the full timeline and includes a concise summary in the print card.
 - Includes a step-by-step Corsi-Rosenthal box shopping, assembly, cardboard shroud, and fan-safety checklist.
 - Estimates effective inhaled PM2.5 and equivalent AQI for no mask, cloth, surgical, well-fitted KN95, and fit-tested N95 masks.
 - Exports a CSV time series, CSV commercial-versus-DIY cost comparison, CSV multi-room fleet rollout budget, Markdown action brief, and strictly validated JSON backup.
@@ -37,7 +38,7 @@ For local HTTP opening, run any simple static server in this folder. One zero-de
 python3 -m http.server 8765 --bind 127.0.0.1
 ```
 
-Then open the local server address shown by Python. When served over HTTP, `sw.js` caches the app shell in the versioned `airsafe-v8` cache for repeat offline visits, reading and writing only that named cache.
+Then open the local server address shown by Python. When served over HTTP, `sw.js` caches the app shell in the versioned `airsafe-v9` cache for repeat offline visits, reading and writing only that named cache.
 
 ## Testing
 
@@ -57,7 +58,7 @@ Syntax checks:
 npm run check
 ```
 
-The tests use only the built-in Node test runner. There are no dependencies to install. The suite currently runs 186 tests, all passing, and `npm run check` syntax-checks all 4 JavaScript files (engine, app, service worker, and tests).
+The tests use only the built-in Node test runner. There are no dependencies to install. The suite currently runs 214 tests, all passing, and `npm run check` syntax-checks all 4 JavaScript files (engine, app, service worker, and tests).
 
 ## Model summary
 
@@ -75,6 +76,21 @@ Timed indoor sources are piecewise constant. The engine resets the concentration
 "Stays Good after" is the start of the last stretch at or below 9.0 µg/m³ that lasts to the end of the modeled window. Between source changes the curve only rises or only falls, so it is solved exactly instead of read off the plotted points.
 
 The box count is the smallest number of boxes that gives the room 5 or more eACH and keeps its settled PM2.5 in the Good range, counting any other purifiers in the plan. It uses 401 CFM per box, the rate EPA measured in smoke, not the higher planning presets below.
+
+### 24-hour smoke event simulator
+
+The 24-hour simulator steps the same well-mixed mass-balance ODE across 24 hourly steps with exact closed-form exponential integration. Within each hour the outdoor concentration is constant, so the indoor concentration follows:
+
+```text
+dC_in/dt = p * a * C_out(t) - (a + k_dep + CADR/V) * C_in(t)
+C_in(t+1) = Css + (C_in(t) - Css) * exp(-L)
+Css = (a * p * C_out) / L
+L = a + k_dep + CADR/V
+```
+
+where `p` is the penetration factor, `a` is the infiltration rate in air changes per hour, `k_dep` is the deposition rate, and `CADR/V` is the equivalent air changes per hour from the active purifier fleet. This is the same loss rate and steady-state formula used by the main planner. The cumulative inhaled dose integrates the same exponential exactly: `dose = Css * dt + (C0 - Css) * (1 - exp(-L * dt)) / L`.
+
+Three curves are compared: outdoor PM2.5, indoor PM2.5 with windows closed and no purifier, and indoor PM2.5 with the active filtration plan. The four presets are realistic planning scenarios, not measurements of specific events. The Extreme Smoke Day preset sustained above 350 µg/m³ produces outdoor AQI values beyond the EPA 0-500 scale, which are labeled as beyond scale wherever they appear.
 
 The 5 or more eACH target is CDC and NIOSH advice, not a guarantee of safety, and using it for smoke is this app's choice. Real buildings are not perfectly mixed, filter performance changes as filters load, and infiltration varies with wind, temperature, open doors, and mechanical ventilation.
 

@@ -2485,6 +2485,309 @@
     };
   }
 
+  // --- v9: 24-hour smoke event decay and cumulative inhaled-dose timeline simulator ---
+
+  const SMOKE_EVENT_STEPS = 24;
+  const SMOKE_EVENT_STEP_MINUTES = 60;
+
+  // Each preset lists 24 hourly outdoor PM2.5 values in µg/m³, hour 0 = midnight.
+  // Values are realistic planning scenarios, not measurements of a specific event.
+  const SMOKE_EVENT_PRESETS = deepFreeze({
+    "wildfire-plume-surge": {
+      id: "wildfire-plume-surge",
+      label: "Wildfire Plume Surge",
+      description: "Peaks at PM2.5 220 µg/m³ midday, clears overnight.",
+      outdoorPm25ByHour: [15, 12, 10, 8, 8, 10, 15, 25, 45, 80, 130, 180, 220, 210, 180, 140, 100, 70, 50, 35, 25, 20, 18, 15]
+    },
+    "overnight-inversion-trap": {
+      id: "overnight-inversion-trap",
+      label: "Overnight Inversion Trap",
+      description: "Builds to PM2.5 160 µg/m³ through early morning.",
+      outdoorPm25ByHour: [40, 55, 70, 90, 110, 130, 155, 160, 150, 130, 110, 90, 75, 60, 50, 40, 35, 30, 28, 25, 22, 20, 18, 15]
+    },
+    "rush-hour-traffic-corridor": {
+      id: "rush-hour-traffic-corridor",
+      label: "Rush-Hour Traffic Corridor",
+      description: "Double commute peaks 7 to 9 AM and 5 to 7 PM.",
+      outdoorPm25ByHour: [20, 18, 15, 15, 18, 25, 45, 85, 95, 70, 45, 35, 30, 28, 30, 35, 55, 90, 100, 80, 55, 40, 30, 25]
+    },
+    "extreme-smoke-day": {
+      id: "extreme-smoke-day",
+      label: "Extreme Smoke Day",
+      description: "Sustained PM2.5 above 350 µg/m³ all day. AQI beyond the EPA 0-500 scale is labeled where shown.",
+      outdoorPm25ByHour: [380, 390, 400, 410, 420, 430, 440, 450, 460, 470, 480, 490, 500, 495, 485, 470, 450, 430, 410, 395, 380, 370, 360, 355]
+    }
+  });
+
+  const DEFAULT_SMOKE_EVENT_ID = "wildfire-plume-surge";
+
+  function getSmokeEventPresets() {
+    return clone(Object.values(SMOKE_EVENT_PRESETS));
+  }
+
+  function getSmokeEventPreset(id) {
+    const preset = SMOKE_EVENT_PRESETS[id];
+    return preset ? clone(preset) : null;
+  }
+
+  // Exact closed-form exponential step integration of
+  //   dC_in/dt = p * a * C_out(t) - (a + k_dep + CADR/V) * C_in(t)
+  // across 24 hourly steps. Within each hour C_out is constant, so the exact
+  // solution over one hour is Css + (C0 - Css) * exp(-L), matching the steady-
+  // state mass-balance math used everywhere else in this engine. The cumulative
+  // inhaled dose integrates the same exponential exactly:
+  //   integral = Css * dt + (C0 - Css) * (1 - exp(-L * dt)) / L
+  function simulateSmokeEvent24h(input, presetId) {
+    const errors = validateInput(input);
+    if (errors.length > 0) {
+      throw new Error(`Invalid AirSafe input: ${errors.join(" ")}`);
+    }
+    const preset = SMOKE_EVENT_PRESETS[presetId] || SMOKE_EVENT_PRESETS[DEFAULT_SMOKE_EVENT_ID];
+    if (!preset) {
+      throw new Error(`Unknown smoke event preset: ${presetId}`);
+    }
+    const n = normalizeInput(input);
+    const volumes = roomVolumes(n);
+    const fleet = fleetSummary(n.cleaners, volumes.volumeFt3);
+    const ach = infiltrationAch(n);
+    const p = n.penetrationFactor;
+    const kDep = n.depositionRatePerHour;
+    const each = fleet.equivalentAirChangesPerHour;
+    // Loss rate matches makeSolver exactly: infiltration + deposition + filtration eACH.
+    const lossFiltered = ach + kDep + each;
+    const lossUnfiltered = ach + kDep;
+    const dtHours = SMOKE_EVENT_STEP_MINUTES / 60;
+    const outdoor = preset.outdoorPm25ByHour;
+    if (!Array.isArray(outdoor) || outdoor.length !== SMOKE_EVENT_STEPS) {
+      throw new Error("Smoke event preset must list exactly 24 hourly outdoor PM2.5 values.");
+    }
+    const initial = n.initialIndoorPm25 === null ? outdoor[0] * p : n.initialIndoorPm25;
+
+    function stepCurve(lossRate, c0) {
+      const points = [];
+      let c = c0;
+      let cumulativeDose = 0;
+      for (let hour = 0; hour < SMOKE_EVENT_STEPS; hour += 1) {
+        const cOut = outdoor[hour];
+        const css = lossRate > 0 ? (ach * p * cOut) / lossRate : 0;
+        const decay = Math.exp(-lossRate * dtHours);
+        const cNext = css + ((c - css) * decay);
+        // Exact integral of the exponential over this step.
+        const doseThisStep = lossRate > 0
+          ? (css * dtHours) + ((c - css) * (1 - decay) / lossRate)
+          : c * dtHours;
+        cumulativeDose += doseThisStep;
+        points.push({
+          hour,
+          outdoorPm25: cOut,
+          indoorPm25: c,
+          indoorNextPm25: cNext,
+          stepDoseUgHPerM3: doseThisStep,
+          cumulativeDoseUgHPerM3: cumulativeDose
+        });
+        c = cNext;
+      }
+      return { points, finalConcentration: c, cumulativeDoseUgHPerM3: cumulativeDose };
+    }
+
+    const unfiltered = stepCurve(lossUnfiltered, initial);
+    const filtered = stepCurve(lossFiltered, initial);
+
+    const series = [];
+    for (let hour = 0; hour < SMOKE_EVENT_STEPS; hour += 1) {
+      const outdoorInfo = pm25ToAqi(outdoor[hour]);
+      const unfilteredInfo = pm25ToAqi(unfiltered.points[hour].indoorPm25);
+      const filteredInfo = pm25ToAqi(filtered.points[hour].indoorPm25);
+      series.push({
+        hour,
+        outdoorPm25: outdoor[hour],
+        outdoorAqi: outdoorInfo.aqi,
+        outdoorCategory: outdoorInfo.category,
+        outdoorBeyondEpaScale: outdoorInfo.beyondEpaScale,
+        indoorUnfilteredPm25: unfiltered.points[hour].indoorPm25,
+        indoorUnfilteredAqi: unfilteredInfo.aqi,
+        indoorUnfilteredCategory: unfilteredInfo.category,
+        indoorFilteredPm25: filtered.points[hour].indoorPm25,
+        indoorFilteredAqi: filteredInfo.aqi,
+        indoorFilteredCategory: filteredInfo.category,
+        cumulativeUnfilteredDoseUgHPerM3: unfiltered.points[hour].cumulativeDoseUgHPerM3,
+        cumulativeFilteredDoseUgHPerM3: filtered.points[hour].cumulativeDoseUgHPerM3
+      });
+    }
+    // Include the end-of-hour-23 concentration as a final point at hour 24.
+    const endOutdoorInfo = pm25ToAqi(outdoor[SMOKE_EVENT_STEPS - 1]);
+    const endUnfilteredInfo = pm25ToAqi(unfiltered.finalConcentration);
+    const endFilteredInfo = pm25ToAqi(filtered.finalConcentration);
+    series.push({
+      hour: SMOKE_EVENT_STEPS,
+      outdoorPm25: outdoor[SMOKE_EVENT_STEPS - 1],
+      outdoorAqi: endOutdoorInfo.aqi,
+      outdoorCategory: endOutdoorInfo.category,
+      outdoorBeyondEpaScale: endOutdoorInfo.beyondEpaScale,
+      indoorUnfilteredPm25: unfiltered.finalConcentration,
+      indoorUnfilteredAqi: endUnfilteredInfo.aqi,
+      indoorUnfilteredCategory: endUnfilteredInfo.category,
+      indoorFilteredPm25: filtered.finalConcentration,
+      indoorFilteredAqi: endFilteredInfo.aqi,
+      indoorFilteredCategory: endFilteredInfo.category,
+      cumulativeUnfilteredDoseUgHPerM3: unfiltered.cumulativeDoseUgHPerM3,
+      cumulativeFilteredDoseUgHPerM3: filtered.cumulativeDoseUgHPerM3
+    });
+
+    // Peak values across the 25 sampled points (hours 0 through 24).
+    let peakOutdoor = { hour: 0, pm25: series[0].outdoorPm25 };
+    let peakUnfiltered = { hour: 0, pm25: series[0].indoorUnfilteredPm25 };
+    let peakFiltered = { hour: 0, pm25: series[0].indoorFilteredPm25 };
+    for (const point of series) {
+      if (point.outdoorPm25 > peakOutdoor.pm25) {
+        peakOutdoor = { hour: point.hour, pm25: point.outdoorPm25 };
+      }
+      if (point.indoorUnfilteredPm25 > peakUnfiltered.pm25) {
+        peakUnfiltered = { hour: point.hour, pm25: point.indoorUnfilteredPm25 };
+      }
+      if (point.indoorFilteredPm25 > peakFiltered.pm25) {
+        peakFiltered = { hour: point.hour, pm25: point.indoorFilteredPm25 };
+      }
+    }
+    const peakUnfilteredInfo = pm25ToAqi(peakUnfiltered.pm25);
+    const peakFilteredInfo = pm25ToAqi(peakFiltered.pm25);
+
+    // Time to return below the Good threshold after the outdoor plume peak.
+    // Searches from the outdoor peak hour onward for the first hour at or below
+    // 9.0 µg/m³ that stays there through hour 24. Null means it never clears.
+    function timeToGoodAfterPeak(curveKey) {
+      const peakHour = peakOutdoor.hour;
+      for (let h = peakHour; h <= SMOKE_EVENT_STEPS; h += 1) {
+        let staysBelow = true;
+        for (let j = h; j <= SMOKE_EVENT_STEPS; j += 1) {
+          if (series[j][curveKey] > GOOD_THRESHOLD_PM25) {
+            staysBelow = false;
+            break;
+          }
+        }
+        if (staysBelow) {
+          return h;
+        }
+      }
+      return null;
+    }
+
+    const timeToGoodUnfiltered = timeToGoodAfterPeak("indoorUnfilteredPm25");
+    const timeToGoodFiltered = timeToGoodAfterPeak("indoorFilteredPm25");
+    const anyBeyondScale = series.some((point) => point.outdoorBeyondEpaScale);
+    const cumulativeAvoided = unfiltered.cumulativeDoseUgHPerM3 - filtered.cumulativeDoseUgHPerM3;
+
+    return {
+      preset: clone(preset),
+      steps: SMOKE_EVENT_STEPS,
+      stepMinutes: SMOKE_EVENT_STEP_MINUTES,
+      series,
+      room: {
+        volumeFt3: volumes.volumeFt3,
+        volumeM3: volumes.volumeM3
+      },
+      infiltration: {
+        ach,
+        penetrationFactor: p,
+        depositionRatePerHour: kDep
+      },
+      fleet: {
+        totalCadrCfm: fleet.totalCadrCfm,
+        equivalentAirChangesPerHour: each
+      },
+      lossRateFilteredPerHour: lossFiltered,
+      lossRateUnfilteredPerHour: lossUnfiltered,
+      initialIndoorPm25: initial,
+      summary: {
+        peakOutdoorPm25: peakOutdoor.pm25,
+        peakOutdoorHour: peakOutdoor.hour,
+        peakIndoorUnfilteredPm25: peakUnfiltered.pm25,
+        peakIndoorUnfilteredHour: peakUnfiltered.hour,
+        peakIndoorUnfilteredCategory: peakUnfilteredInfo.category,
+        peakIndoorFilteredPm25: peakFiltered.pm25,
+        peakIndoorFilteredHour: peakFiltered.hour,
+        peakIndoorFilteredCategory: peakFilteredInfo.category,
+        peakAvoidedPm25: peakUnfiltered.pm25 - peakFiltered.pm25,
+        peakAvoidedCategoryDrop: peakUnfilteredInfo.category === peakFilteredInfo.category
+          ? null
+          : `${peakUnfilteredInfo.category} to ${peakFilteredInfo.category}`,
+        cumulativeOutdoorDoseUgHPerM3: outdoor.reduce((sum, value) => sum + value, 0) * dtHours,
+        cumulativeUnfilteredDoseUgHPerM3: unfiltered.cumulativeDoseUgHPerM3,
+        cumulativeFilteredDoseUgHPerM3: filtered.cumulativeDoseUgHPerM3,
+        cumulativeAvoidedDoseUgHPerM3: cumulativeAvoided,
+        cumulativeReductionPercent: unfiltered.cumulativeDoseUgHPerM3 > 0
+          ? (cumulativeAvoided / unfiltered.cumulativeDoseUgHPerM3) * 100
+          : 0,
+        timeToGoodUnfilteredHour: timeToGoodUnfiltered,
+        timeToGoodFilteredHour: timeToGoodFiltered,
+        staysAboveGoodUnfiltered: timeToGoodUnfiltered === null,
+        staysAboveGoodFiltered: timeToGoodFiltered === null,
+        anyOutdoorBeyondEpaScale: anyBeyondScale
+      }
+    };
+  }
+
+  function exportSmokeEventCsv(result) {
+    if (!result || !Array.isArray(result.series)) {
+      throw new Error("A smoke event simulation result is required for CSV export.");
+    }
+    const rows = [[
+      "hour",
+      "outdoor_pm25_ug_m3",
+      "outdoor_aqi",
+      "outdoor_category",
+      "indoor_unfiltered_pm25_ug_m3",
+      "indoor_unfiltered_aqi",
+      "indoor_unfiltered_category",
+      "indoor_filtered_pm25_ug_m3",
+      "indoor_filtered_aqi",
+      "indoor_filtered_category",
+      "cumulative_unfiltered_dose_ug_h_m3",
+      "cumulative_filtered_dose_ug_h_m3"
+    ]];
+    for (const point of result.series) {
+      rows.push([
+        point.hour,
+        roundTo(point.outdoorPm25, 4),
+        point.outdoorAqi,
+        point.outdoorCategory,
+        roundTo(point.indoorUnfilteredPm25, 4),
+        point.indoorUnfilteredAqi,
+        point.indoorUnfilteredCategory,
+        roundTo(point.indoorFilteredPm25, 4),
+        point.indoorFilteredAqi,
+        point.indoorFilteredCategory,
+        roundTo(point.cumulativeUnfilteredDoseUgHPerM3, 4),
+        roundTo(point.cumulativeFilteredDoseUgHPerM3, 4)
+      ]);
+    }
+    return csvRows(rows);
+  }
+
+  function smokeEventPrintContent(result) {
+    if (!result || !result.summary || !result.preset) {
+      throw new Error("A smoke event simulation result is required for print content.");
+    }
+    const s = result.summary;
+    const scaleNote = s.anyOutdoorBeyondEpaScale ? " Outdoor AQI exceeds the EPA 0-500 scale at some hours and is labeled beyond scale." : "";
+    const goodText = (hour) => hour === null ? "Stays above 9.0 µg/m³ through hour 24." : `Returns below 9.0 µg/m³ at hour ${hour}.`;
+    return {
+      title: `24-hour smoke event: ${result.preset.label}`,
+      items: [
+        `${result.preset.description}${scaleNote}`,
+        `Peak outdoor PM2.5: ${roundTo(s.peakOutdoorPm25, 1)} µg/m³ at hour ${s.peakOutdoorHour}.`,
+        `Peak indoor PM2.5 without filtration: ${roundTo(s.peakIndoorUnfilteredPm25, 1)} µg/m³ (${s.peakIndoorUnfilteredCategory}) at hour ${s.peakIndoorUnfilteredHour}.`,
+        `Peak indoor PM2.5 with the active filtration plan: ${roundTo(s.peakIndoorFilteredPm25, 1)} µg/m³ (${s.peakIndoorFilteredCategory}) at hour ${s.peakIndoorFilteredHour}.`,
+        `Peak indoor PM2.5 avoided: ${roundTo(s.peakAvoidedPm25, 1)} µg/m³${s.peakAvoidedCategoryDrop ? `, a category drop from ${s.peakAvoidedCategoryDrop}` : ""}.`,
+        `24-hour cumulative exposure without filtration: ${roundTo(s.cumulativeUnfilteredDoseUgHPerM3, 1)} µg·h/m³.`,
+        `24-hour cumulative exposure with filtration: ${roundTo(s.cumulativeFilteredDoseUgHPerM3, 1)} µg·h/m³, a ${roundTo(s.cumulativeReductionPercent, 1)}% reduction.`,
+        `Time to return below 9.0 µg/m³ without filtration: ${goodText(s.timeToGoodUnfilteredHour)}`,
+        `Time to return below 9.0 µg/m³ with filtration: ${goodText(s.timeToGoodFilteredHour)}`,
+        "This timeline uses the same well-mixed mass-balance model as the rest of AirSafe with exact exponential step integration. It is an educational planning estimate, not a measurement."
+      ]
+    };
+  }
+
   return {
     SCHEMA_VERSION,
     SNAPSHOT_KIND,
@@ -2548,6 +2851,15 @@
     FLEET_ROOM_COUNT_MIN,
     FLEET_ROOM_COUNT_MAX,
     FLEET_ROOM_COUNT_DEFAULT,
-    FLEET_YEARS
+    FLEET_YEARS,
+    SMOKE_EVENT_PRESETS,
+    SMOKE_EVENT_STEPS,
+    SMOKE_EVENT_STEP_MINUTES,
+    DEFAULT_SMOKE_EVENT_ID,
+    getSmokeEventPresets,
+    getSmokeEventPreset,
+    simulateSmokeEvent24h,
+    exportSmokeEventCsv,
+    smokeEventPrintContent
   };
 });

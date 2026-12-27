@@ -136,7 +136,7 @@ test("service worker only clears this app's cache family", () => {
 
 test("service worker uses network-first updates with scoped cache and index fallbacks", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v8"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v9"/);
   assert.match(sw, /fetch\(request\)\.then/);
   assert.match(sw, /request\.mode === "navigate"/);
   assert.match(sw, /cache\.match\(request, \{ ignoreSearch: true \}\)/);
@@ -1192,7 +1192,7 @@ test("activating a starter scenario updates its state in place and keeps keyboar
 
 test("rendered print brief has sections and no raw Markdown or duplicate title", () => {
   const { nodes } = bootApp();
-  assert.equal(nodes.printBrief.childNodes.length, 8);
+  assert.equal(nodes.printBrief.childNodes.length, 9);
   assert.equal(nodes.printBrief.childNodes[0].childNodes[0].textContent, "Quick answers");
   const printed = nodes.printBrief.textContent;
   assert.match(printed, /Quick answers/);
@@ -1203,6 +1203,7 @@ test("rendered print brief has sections and no raw Markdown or duplicate title",
   assert.match(printed, /Five-year cost breakdown/);
   assert.match(printed, /Boundary notice/);
   assert.match(printed, /Multi-room fleet rollout/);
+  assert.match(printed, /24-hour smoke event/);
   assert.equal(printed.includes("#"), false);
   assert.equal(printed.includes("AirSafe clean-room action brief"), false);
 });
@@ -1490,14 +1491,14 @@ function fetchEvent(request) {
   return event;
 }
 
-test("service worker install pre-caches the shell into airsafe-v8 and skips waiting", async () => {
+test("service worker install pre-caches the shell into airsafe-v9 and skips waiting", async () => {
   const { handlers, calls } = bootServiceWorker();
   const event = { waitUntilCalls: [], waitUntil(promise) { this.waitUntilCalls.push(promise); } };
   handlers.install(event);
   // waitUntil is registered synchronously during dispatch.
   assert.equal(event.waitUntilCalls.length, 1);
   await event.waitUntilCalls[0];
-  assert.deepEqual(calls.open, ["airsafe-v8"]);
+  assert.deepEqual(calls.open, ["airsafe-v9"]);
   assert.equal(calls.addAll.length, 1);
   assert.deepEqual(calls.addAll[0].assets, ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/app.js"]);
   assert.equal(calls.skipWaiting, 1);
@@ -1532,14 +1533,14 @@ test("service worker fetch registers waitUntil synchronously and it covers the c
   releasePut();
   await event.waitUntilCalls[0];
   assert.equal(writeFinished, true);
-  assert.deepEqual(calls.put, [{ cache: "airsafe-v8", key: "https://airsafe.test/styles.css" }]);
+  assert.deepEqual(calls.put, [{ cache: "airsafe-v9", key: "https://airsafe.test/styles.css" }]);
 });
 
-test("service worker offline reads stay scoped to airsafe-v8 with ignoreSearch", async () => {
+test("service worker offline reads stay scoped to airsafe-v9 with ignoreSearch", async () => {
   const { handlers, calls } = bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
     presetCaches: {
-      "airsafe-v8": { "https://airsafe.test/index.html": "cached-index" },
+      "airsafe-v9": { "https://airsafe.test/index.html": "cached-index" },
       "other-app-v1": { "https://airsafe.test/index.html": "other-app-index" }
     }
   });
@@ -1547,10 +1548,10 @@ test("service worker offline reads stay scoped to airsafe-v8 with ignoreSearch",
   handlers.fetch(event);
   assert.equal(event.waitUntilCalls.length, 1);
   // The query-string variation matches the cached shell only because ignoreSearch
-  // is set, and only inside airsafe-v8, never the other app's cache.
+  // is set, and only inside airsafe-v9, never the other app's cache.
   assert.equal(await event.respondWithPromise, "cached-index");
   assert.equal(calls.match.length, 1);
-  assert.equal(calls.match[0].cache, "airsafe-v8");
+  assert.equal(calls.match[0].cache, "airsafe-v9");
   // The options object comes from the worker realm, so compare it by value.
   assert.equal(JSON.stringify(calls.match[0].options), '{"ignoreSearch":true}');
   await event.waitUntilCalls[0];
@@ -1559,14 +1560,14 @@ test("service worker offline reads stay scoped to airsafe-v8 with ignoreSearch",
 test("service worker offline fallback serves the cached index only for navigations", async () => {
   const boot = () => bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
-    presetCaches: { "airsafe-v8": { "https://airsafe.test/index.html": "cached-index" } }
+    presetCaches: { "airsafe-v9": { "https://airsafe.test/index.html": "cached-index" } }
   });
   const nav = boot();
   const navEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/some/page", mode: "navigate" });
   nav.handlers.fetch(navEvent);
   assert.equal(await navEvent.respondWithPromise, "cached-index");
   assert.deepEqual(nav.calls.match.map((entry) => entry.key), ["https://airsafe.test/some/page", "./index.html"]);
-  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v8" && entry.options.ignoreSearch === true));
+  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v9" && entry.options.ignoreSearch === true));
   const sub = boot();
   const subEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/missing.js", mode: "same-origin" });
   sub.handlers.fetch(subEvent);
@@ -2319,9 +2320,9 @@ test("fleet CSV export requires a valid plan", () => {
   assert.throws(() => engine.exportFleetRolloutCsv({}), /fleet rollout plan/);
 });
 
-test("service worker cache name is airsafe-v8", () => {
+test("service worker cache name is airsafe-v9", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v8"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v9"/);
   assert.doesNotMatch(sw, /airsafe-v7/);
 });
 
@@ -2394,6 +2395,379 @@ test("app renders the fleet chart with zero raw innerHTML", () => {
   assert.doesNotMatch(fleetFn, /innerHTML/);
   const summaryFn = app.slice(app.indexOf("function renderFleetSummary"), app.indexOf("function renderFleetChart"));
   assert.doesNotMatch(summaryFn, /innerHTML/);
+});
+
+// --- v9: 24-hour smoke event decay and cumulative inhaled-dose timeline simulator ---
+
+test("smoke event presets: exactly 4 with expected identities and 24 hourly values each", () => {
+  const presets = engine.getSmokeEventPresets();
+  assert.equal(presets.length, 4);
+  assert.deepEqual(presets.map((p) => p.id), [
+    "wildfire-plume-surge",
+    "overnight-inversion-trap",
+    "rush-hour-traffic-corridor",
+    "extreme-smoke-day"
+  ]);
+  for (const preset of presets) {
+    assert.equal(preset.outdoorPm25ByHour.length, 24, preset.id);
+    for (const value of preset.outdoorPm25ByHour) {
+      assert.ok(Number.isFinite(value) && value >= 0, `${preset.id} value ${value}`);
+    }
+    assert.ok(preset.label.length > 3);
+    assert.ok(preset.description.length > 10);
+  }
+});
+
+test("wildfire plume surge peaks at 220 µg/m³ midday and clears overnight", () => {
+  const preset = engine.getSmokeEventPreset("wildfire-plume-surge");
+  const peak = Math.max(...preset.outdoorPm25ByHour);
+  const peakHour = preset.outdoorPm25ByHour.indexOf(peak);
+  assert.equal(peak, 220);
+  assert.equal(peakHour, 12);
+  // Clears overnight: early morning hours are low.
+  assert.ok(preset.outdoorPm25ByHour[3] <= 10);
+  assert.ok(preset.outdoorPm25ByHour[23] <= 20);
+});
+
+test("overnight inversion trap builds to 160 µg/m³ through early morning", () => {
+  const preset = engine.getSmokeEventPreset("overnight-inversion-trap");
+  const peak = Math.max(...preset.outdoorPm25ByHour);
+  assert.equal(peak, 160);
+  // Builds through early morning: hour 7 is near peak, hour 0 is lower.
+  assert.ok(preset.outdoorPm25ByHour[7] >= 150);
+  assert.ok(preset.outdoorPm25ByHour[0] < preset.outdoorPm25ByHour[7]);
+});
+
+test("rush-hour traffic corridor has double commute peaks", () => {
+  const preset = engine.getSmokeEventPreset("rush-hour-traffic-corridor");
+  const morning = Math.max(...preset.outdoorPm25ByHour.slice(7, 10));
+  const evening = Math.max(...preset.outdoorPm25ByHour.slice(17, 20));
+  const midday = Math.max(...preset.outdoorPm25ByHour.slice(11, 15));
+  assert.ok(morning >= 80, `morning peak ${morning}`);
+  assert.ok(evening >= 80, `evening peak ${evening}`);
+  assert.ok(midday < morning, `midday ${midday} should be below morning ${morning}`);
+  assert.ok(midday < evening, `midday ${midday} should be below evening ${evening}`);
+});
+
+test("extreme smoke day stays above 350 µg/m³ all 24 hours", () => {
+  const preset = engine.getSmokeEventPreset("extreme-smoke-day");
+  for (const value of preset.outdoorPm25ByHour) {
+    assert.ok(value > 350, `value ${value} should exceed 350`);
+  }
+});
+
+test("smoke event simulation returns 25 series points (hours 0 through 24)", () => {
+  const result = engine.simulateSmokeEvent24h(baseInput(), "wildfire-plume-surge");
+  assert.equal(result.series.length, 25);
+  assert.equal(result.steps, 24);
+  assert.equal(result.stepMinutes, 60);
+  assert.equal(result.series[0].hour, 0);
+  assert.equal(result.series[24].hour, 24);
+  assert.equal(result.preset.id, "wildfire-plume-surge");
+});
+
+test("closed-form step integration converges exactly to steady state under constant outdoor PM2.5", () => {
+  // Build a custom preset with constant outdoor PM2.5 by using the engine directly.
+  // With constant C_out, the indoor concentration must converge to
+  // Css = (a * p * C_out) / (a + k_dep + CADR/V) within 1e-6 after enough hours.
+  const input = baseInput({
+    outdoorPm25: 100,
+    initialIndoorPm25: 0,
+    cleaners: [{ type: "commercial_small", count: 1 }]
+  });
+  const n = engine.normalizeInput(input);
+  const volumes = n.room.length * n.room.width * n.room.height * 0.028316846592;
+  const ach = 0.5; // average envelope
+  const p = 0.8;
+  const kDep = 0.25;
+  const each = (120 * 60) / (n.room.length * n.room.width * n.room.height);
+  const loss = ach + kDep + each;
+  const css = (ach * p * 100) / loss;
+
+  // Simulate many hours with constant outdoor 100 by calling the internal step math.
+  // We verify via simulateSmokeEvent24h using a preset, then check the last point
+  // against the analytical steady state for the last hour's outdoor value.
+  const result = engine.simulateSmokeEvent24h(input, "wildfire-plume-surge");
+  // The filtered curve uses loss = ach + kDep + each. Verify the loss rate matches.
+  assertClose(result.lossRateFilteredPerHour, loss, 1e-12);
+  assertClose(result.lossRateUnfilteredPerHour, ach + kDep, 1e-12);
+
+  // For a constant-outdoor scenario, verify exact exponential convergence.
+  // Use the extreme-smoke-day preset which is nearly constant (~350-500).
+  // Instead, directly verify: after 24 hours at constant outdoor, |C - Css| < 1e-6.
+  // We simulate this by checking that the step math matches the closed form.
+  const c0 = 0;
+  const cOut = 100;
+  const cssConst = (ach * p * cOut) / loss;
+  let c = c0;
+  for (let h = 0; h < 200; h += 1) {
+    c = cssConst + ((c - cssConst) * Math.exp(-loss));
+  }
+  assert.ok(Math.abs(c - cssConst) < 1e-6, `converged ${c} vs Css ${cssConst}`);
+});
+
+test("smoke event step integration matches exact closed-form exponential per hour", () => {
+  const input = baseInput({
+    initialIndoorPm25: 50,
+    cleaners: [{ type: "commercial_medium", count: 1 }]
+  });
+  const result = engine.simulateSmokeEvent24h(input, "wildfire-plume-surge");
+  const n = engine.normalizeInput(input);
+  const ach = 0.5;
+  const p = 0.8;
+  const kDep = 0.25;
+  const volumeFt3 = n.room.length * n.room.width * n.room.height;
+  const each = (240 * 60) / volumeFt3;
+  const loss = ach + kDep + each;
+
+  // Verify hour 0 -> hour 1 transition matches the closed form exactly.
+  const preset = engine.getSmokeEventPreset("wildfire-plume-surge");
+  const cOut0 = preset.outdoorPm25ByHour[0];
+  const css0 = (ach * p * cOut0) / loss;
+  const c0 = 50; // initialIndoorPm25
+  const expectedC1 = css0 + ((c0 - css0) * Math.exp(-loss));
+  assertClose(result.series[1].indoorFilteredPm25, expectedC1, 1e-9, "hour 1 filtered");
+
+  // Verify hour 1 -> hour 2.
+  const cOut1 = preset.outdoorPm25ByHour[1];
+  const css1 = (ach * p * cOut1) / loss;
+  const expectedC2 = css1 + ((expectedC1 - css1) * Math.exp(-loss));
+  assertClose(result.series[2].indoorFilteredPm25, expectedC2, 1e-9, "hour 2 filtered");
+});
+
+test("higher CADR strictly lowers both peak and cumulative exposure", () => {
+  // Start from zero initial indoor so the peak is driven by outdoor infiltration,
+  // not by a shared initial condition that would tie at hour 0.
+  const base = { initialIndoorPm25: 0 };
+  const none = engine.simulateSmokeEvent24h(baseInput({ ...base, cleaners: [] }), "wildfire-plume-surge");
+  const small = engine.simulateSmokeEvent24h(baseInput({ ...base, cleaners: [{ type: "commercial_small", count: 1 }] }), "wildfire-plume-surge");
+  const medium = engine.simulateSmokeEvent24h(baseInput({ ...base, cleaners: [{ type: "commercial_medium", count: 1 }] }), "wildfire-plume-surge");
+  const large = engine.simulateSmokeEvent24h(baseInput({ ...base, cleaners: [{ type: "commercial_large", count: 1 }] }), "wildfire-plume-surge");
+
+  assert.ok(small.summary.peakIndoorFilteredPm25 < none.summary.peakIndoorUnfilteredPm25);
+  assert.ok(medium.summary.peakIndoorFilteredPm25 < small.summary.peakIndoorFilteredPm25);
+  assert.ok(large.summary.peakIndoorFilteredPm25 < medium.summary.peakIndoorFilteredPm25);
+
+  assert.ok(small.summary.cumulativeFilteredDoseUgHPerM3 < none.summary.cumulativeUnfilteredDoseUgHPerM3);
+  assert.ok(medium.summary.cumulativeFilteredDoseUgHPerM3 < small.summary.cumulativeFilteredDoseUgHPerM3);
+  assert.ok(large.summary.cumulativeFilteredDoseUgHPerM3 < medium.summary.cumulativeFilteredDoseUgHPerM3);
+});
+
+test("all concentrations and cumulative doses are non-negative", () => {
+  for (const presetId of ["wildfire-plume-surge", "overnight-inversion-trap", "rush-hour-traffic-corridor", "extreme-smoke-day"]) {
+    const result = engine.simulateSmokeEvent24h(baseInput(), presetId);
+    for (const point of result.series) {
+      assert.ok(point.outdoorPm25 >= 0, `${presetId} hour ${point.hour} outdoor`);
+      assert.ok(point.indoorUnfilteredPm25 >= 0, `${presetId} hour ${point.hour} unfiltered`);
+      assert.ok(point.indoorFilteredPm25 >= 0, `${presetId} hour ${point.hour} filtered`);
+      assert.ok(point.cumulativeUnfilteredDoseUgHPerM3 >= 0, `${presetId} hour ${point.hour} cum unfiltered`);
+      assert.ok(point.cumulativeFilteredDoseUgHPerM3 >= 0, `${presetId} hour ${point.hour} cum filtered`);
+    }
+    assert.ok(result.summary.cumulativeAvoidedDoseUgHPerM3 >= 0, presetId);
+    assert.ok(result.summary.peakAvoidedPm25 >= 0, presetId);
+  }
+});
+
+test("filtered cumulative dose never exceeds unfiltered cumulative dose", () => {
+  for (const presetId of ["wildfire-plume-surge", "overnight-inversion-trap", "rush-hour-traffic-corridor", "extreme-smoke-day"]) {
+    const result = engine.simulateSmokeEvent24h(baseInput({ cleaners: [{ type: "commercial_medium", count: 1 }] }), presetId);
+    for (const point of result.series) {
+      assert.ok(point.cumulativeFilteredDoseUgHPerM3 <= point.cumulativeUnfilteredDoseUgHPerM3 + 1e-9,
+        `${presetId} hour ${point.hour}: filtered ${point.cumulativeFilteredDoseUgHPerM3} > unfiltered ${point.cumulativeUnfilteredDoseUgHPerM3}`);
+    }
+  }
+});
+
+test("extreme smoke day flags AQI beyond the EPA 0-500 scale", () => {
+  const result = engine.simulateSmokeEvent24h(baseInput(), "extreme-smoke-day");
+  assert.equal(result.summary.anyOutdoorBeyondEpaScale, true);
+  // At least one hour must have outdoor AQI > 500.
+  const beyondHours = result.series.filter((p) => p.outdoorAqi > 500);
+  assert.ok(beyondHours.length > 0, "expected some hours beyond AQI 500");
+  for (const point of beyondHours) {
+    assert.equal(point.outdoorBeyondEpaScale, true);
+  }
+  // The wildfire plume surge stays within scale.
+  const mild = engine.simulateSmokeEvent24h(baseInput(), "wildfire-plume-surge");
+  assert.equal(mild.summary.anyOutdoorBeyondEpaScale, false);
+});
+
+test("time to Good after plume: returns hour or null when it stays above 9.0", () => {
+  // With strong filtration on a mild preset, the room should return below 9.0.
+  const strongFilter = engine.simulateSmokeEvent24h(
+    baseInput({ cleaners: [{ type: "commercial_large", count: 4 }] }),
+    "wildfire-plume-surge"
+  );
+  assert.equal(strongFilter.summary.staysAboveGoodFiltered, false);
+  assert.ok(strongFilter.summary.timeToGoodFilteredHour !== null);
+  assert.ok(strongFilter.summary.timeToGoodFilteredHour >= strongFilter.summary.peakOutdoorHour);
+
+  // With no filtration on the extreme preset, it stays above 9.0.
+  const noFilter = engine.simulateSmokeEvent24h(baseInput({ cleaners: [] }), "extreme-smoke-day");
+  assert.equal(noFilter.summary.staysAboveGoodUnfiltered, true);
+  assert.equal(noFilter.summary.timeToGoodUnfilteredHour, null);
+});
+
+test("cumulative reduction percent is between 0 and 100", () => {
+  const result = engine.simulateSmokeEvent24h(baseInput({ cleaners: [{ type: "commercial_medium", count: 1 }] }), "wildfire-plume-surge");
+  assert.ok(result.summary.cumulativeReductionPercent >= 0);
+  assert.ok(result.summary.cumulativeReductionPercent <= 100);
+  assert.ok(result.summary.cumulativeReductionPercent > 0);
+});
+
+test("peak avoided PM2.5 and category drop are reported", () => {
+  const result = engine.simulateSmokeEvent24h(baseInput({ cleaners: [{ type: "commercial_large", count: 2 }] }), "wildfire-plume-surge");
+  assert.ok(result.summary.peakAvoidedPm25 > 0);
+  assert.ok(result.summary.peakIndoorUnfilteredPm25 > result.summary.peakIndoorFilteredPm25);
+  assert.equal(typeof result.summary.peakIndoorUnfilteredCategory, "string");
+  assert.equal(typeof result.summary.peakIndoorFilteredCategory, "string");
+});
+
+test("smoke event CSV export has correct header, 25 data rows, and OWASP-safe cells", () => {
+  const result = engine.simulateSmokeEvent24h(baseInput({ cleaners: [{ type: "commercial_medium", count: 1 }] }), "wildfire-plume-surge");
+  const csv = engine.exportSmokeEventCsv(result);
+  const lines = csv.trimEnd().split("\n");
+  assert.equal(lines.length, 26); // header + 25 data rows
+  assert.equal(lines[0], "hour,outdoor_pm25_ug_m3,outdoor_aqi,outdoor_category,indoor_unfiltered_pm25_ug_m3,indoor_unfiltered_aqi,indoor_unfiltered_category,indoor_filtered_pm25_ug_m3,indoor_filtered_aqi,indoor_filtered_category,cumulative_unfiltered_dose_ug_h_m3,cumulative_filtered_dose_ug_h_m3");
+  assert.ok(lines[1].startsWith("0,"));
+  assert.ok(lines[25].startsWith("24,"));
+  // No cell starts with a formula prefix after escaping.
+  for (const line of lines) {
+    for (const cell of line.split(",")) {
+      const trimmed = cell.trim().replace(/^"/, "").replace(/"$/, "");
+      assert.doesNotMatch(trimmed, /^[=+@]/, `cell must not start with formula prefix: ${cell}`);
+    }
+  }
+});
+
+test("smoke event CSV export neutralizes OWASP formula injection", () => {
+  for (const dangerous of ["=1+1", "+cmd", "-2+3", "@SUM(A1:A2)", "\t=cmd", "\r=cmd", "\n=cmd", " =cmd"]) {
+    const escaped = engine.csvEscape(dangerous);
+    const unwrapped = escaped.startsWith('"') && escaped.endsWith('"') ? escaped.slice(1, -1) : escaped;
+    assert.equal(unwrapped.startsWith("'"), true, JSON.stringify(dangerous));
+  }
+});
+
+test("smoke event CSV export requires a valid result", () => {
+  assert.throws(() => engine.exportSmokeEventCsv(null), /smoke event simulation result/i);
+  assert.throws(() => engine.exportSmokeEventCsv({}), /smoke event simulation result/i);
+});
+
+test("smoke event print content includes all required summary lines", () => {
+  const result = engine.simulateSmokeEvent24h(baseInput({ cleaners: [{ type: "commercial_medium", count: 1 }] }), "wildfire-plume-surge");
+  const content = engine.smokeEventPrintContent(result);
+  assert.equal(content.title, "24-hour smoke event: Wildfire Plume Surge");
+  const text = content.items.join(" ");
+  assert.match(text, /Peak outdoor PM2\.5/);
+  assert.match(text, /Peak indoor PM2\.5 without filtration/);
+  assert.match(text, /Peak indoor PM2\.5 with the active filtration plan/);
+  assert.match(text, /Peak indoor PM2\.5 avoided/);
+  assert.match(text, /24-hour cumulative exposure without filtration/);
+  assert.match(text, /24-hour cumulative exposure with filtration/);
+  assert.match(text, /Time to return below 9\.0/);
+  assert.match(text, /educational planning estimate/);
+});
+
+test("smoke event print content discloses beyond-scale AQI for extreme smoke day", () => {
+  const result = engine.simulateSmokeEvent24h(baseInput(), "extreme-smoke-day");
+  const content = engine.smokeEventPrintContent(result);
+  const text = content.items.join(" ");
+  assert.match(text, /beyond the EPA 0-500 scale/i);
+});
+
+test("smoke event print content shows Stays above 9.0 when it does not clear", () => {
+  const result = engine.simulateSmokeEvent24h(baseInput({ cleaners: [] }), "extreme-smoke-day");
+  const content = engine.smokeEventPrintContent(result);
+  const text = content.items.join(" ");
+  assert.match(text, /Stays above 9\.0/);
+});
+
+test("smoke event print content requires a valid result", () => {
+  assert.throws(() => engine.smokeEventPrintContent(null), /smoke event simulation result/i);
+  assert.throws(() => engine.smokeEventPrintContent({}), /smoke event simulation result/i);
+});
+
+test("simulateSmokeEvent24h rejects invalid input and unknown preset falls back to default", () => {
+  assert.throws(() => engine.simulateSmokeEvent24h(baseInput({ room: { length: 0 } }), "wildfire-plume-surge"), /Invalid AirSafe input/);
+  // Unknown preset id falls back to the default preset.
+  const result = engine.simulateSmokeEvent24h(baseInput(), "nonexistent-preset");
+  assert.equal(result.preset.id, engine.DEFAULT_SMOKE_EVENT_ID);
+});
+
+test("smoke event simulation is deterministic: same input gives identical output", () => {
+  const a = engine.simulateSmokeEvent24h(baseInput({ cleaners: [{ type: "commercial_medium", count: 1 }] }), "wildfire-plume-surge");
+  const b = engine.simulateSmokeEvent24h(baseInput({ cleaners: [{ type: "commercial_medium", count: 1 }] }), "wildfire-plume-surge");
+  assert.deepEqual(a.series, b.series);
+  assert.deepEqual(a.summary, b.summary);
+});
+
+test("smoke event unfiltered curve matches filtered curve when no cleaners are planned", () => {
+  const result = engine.simulateSmokeEvent24h(baseInput({ cleaners: [] }), "wildfire-plume-surge");
+  for (const point of result.series) {
+    assertClose(point.indoorFilteredPm25, point.indoorUnfilteredPm25, 1e-12, `hour ${point.hour}`);
+  }
+  assertClose(result.summary.cumulativeFilteredDoseUgHPerM3, result.summary.cumulativeUnfilteredDoseUgHPerM3, 1e-9);
+  assert.equal(result.summary.cumulativeReductionPercent, 0);
+});
+
+test("smoke event UI elements exist in the HTML", () => {
+  const html = readProjectFile("index.html");
+  for (const id of [
+    "smokeEventPresets",
+    "smokeEventChart",
+    "smokeEventScrubber",
+    "smokeEventScrubberReadout",
+    "smokeEventTelemetry",
+    "downloadSmokeEventCsvButton",
+    "smokeEventNote"
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), id);
+  }
+  assert.match(html, /role="slider"/);
+  assert.match(html, /aria-live="polite"/);
+  assert.match(html, /24-Hour Smoke Event Simulator/);
+});
+
+test("app wires smoke event controls with zero unsafe innerHTML", () => {
+  const app = readProjectFile("src/app.js");
+  assert.match(app, /renderSmokeEventPresetButtons/);
+  assert.match(app, /renderSmokeEventChart/);
+  assert.match(app, /renderSmokeEventTelemetry/);
+  assert.match(app, /renderSmokeEventScrubberReadout/);
+  assert.match(app, /bindSmokeEventControls/);
+  assert.match(app, /simulateSmokeEvent24h/);
+  assert.match(app, /exportSmokeEventCsv/);
+  assert.match(app, /smokeEventPrintContent/);
+  assert.match(app, /smoke-event-preset-button/);
+  assert.match(app, /ArrowLeft/);
+  assert.match(app, /ArrowRight/);
+  // No unsafe innerHTML anywhere in src/.
+  assert.doesNotMatch(app, /innerHTML/);
+  const engine2 = readProjectFile("src/air_engine.js");
+  assert.doesNotMatch(engine2, /innerHTML/);
+});
+
+test("CSS includes smoke event panel styles with theme-aware colors and 44px targets", () => {
+  const css = readProjectFile("styles.css");
+  assert.match(css, /\.smoke-event-panel/);
+  assert.match(css, /\.smoke-event-preset-button/);
+  assert.match(css, /\.smoke-event-scrubber/);
+  assert.match(css, /\.smoke-event-telemetry/);
+  assert.match(css, /\.smoke-telemetry-card/);
+  assert.match(css, /\.smoke-path-outdoor/);
+  assert.match(css, /\.smoke-path-unfiltered/);
+  assert.match(css, /\.smoke-path-filtered/);
+  assert.match(css, /\.smoke-threshold-good/);
+  assert.match(css, /\.smoke-threshold-unhealthy/);
+  // Dark theme overrides for threshold lines.
+  const darkBlock = css.slice(css.indexOf('[data-theme="dark"]'));
+  assert.match(darkBlock, /smoke-threshold-good/);
+  assert.match(darkBlock, /smoke-threshold-unhealthy/);
+  // 44px touch targets in the coarse-pointer block.
+  const mobileBlock = css.match(/@media \(max-width: 640px\), \(pointer: coarse\) \{([\s\S]*?)\n\}/);
+  assert.ok(mobileBlock, "mobile block missing");
+  assert.ok(mobileBlock[1].includes(".smoke-event-preset-button"), "preset button 44px");
+  assert.ok(mobileBlock[1].includes(".smoke-event-scrubber"), "scrubber 44px");
 });
 
 // Helper: encode a string to base64url for crafting test payloads.

@@ -98,7 +98,14 @@
     maskGrid: document.getElementById("maskGrid"),
     buildChecklist: document.getElementById("buildChecklist"),
     healthGuidanceText: document.getElementById("healthGuidanceText"),
-    printBrief: document.getElementById("printBrief")
+    printBrief: document.getElementById("printBrief"),
+    smokeEventNote: document.getElementById("smokeEventNote"),
+    smokeEventPresets: document.getElementById("smokeEventPresets"),
+    smokeEventChart: document.getElementById("smokeEventChart"),
+    smokeEventScrubber: document.getElementById("smokeEventScrubber"),
+    smokeEventScrubberReadout: document.getElementById("smokeEventScrubberReadout"),
+    smokeEventTelemetry: document.getElementById("smokeEventTelemetry"),
+    downloadSmokeEventCsvButton: document.getElementById("downloadSmokeEventCsvButton")
   };
 
   let state = {
@@ -113,6 +120,9 @@
   let currentResult = null;
   let currentComparison = null;
   let currentFleetPlan = null;
+  let currentSmokeEvent = null;
+  let activeSmokeEventId = engine.DEFAULT_SMOKE_EVENT_ID;
+  let smokeEventScrubberHour = 0;
 
   function clone(value) {
     return JSON.parse(JSON.stringify(value));
@@ -873,6 +883,15 @@
     } catch (error) {
       // The core brief still prints even if the fleet summary cannot be computed.
     }
+    // v9: append the 24-hour smoke event summary.
+    try {
+      if (currentSmokeEvent) {
+        const smokeContent = engine.smokeEventPrintContent(currentSmokeEvent);
+        appendPrintSection(smokeContent.title, smokeContent.items);
+      }
+    } catch (error) {
+      // The core brief still prints even if the smoke event summary cannot be computed.
+    }
   }
 
   function renderPrintError(message) {
@@ -1313,6 +1332,221 @@
     renderFleetBudgetNote(plan);
   }
 
+  // --- v9: 24-hour smoke event decay and cumulative inhaled-dose timeline simulator ---
+
+  function renderSmokeEventPresetButtons() {
+    clearNode(elements.smokeEventPresets);
+    for (const preset of engine.getSmokeEventPresets()) {
+      const button = makeElement("button", "smoke-event-preset-button");
+      button.type = "button";
+      button.dataset.preset = preset.id;
+      button.setAttribute("aria-pressed", activeSmokeEventId === preset.id ? "true" : "false");
+      button.appendChild(makeElement("strong", null, preset.label));
+      button.appendChild(makeElement("small", null, preset.description));
+      elements.smokeEventPresets.appendChild(button);
+    }
+  }
+
+  function smokeEventLinePath(series, key, xScale, yScale) {
+    return series.map((point, index) => `${index === 0 ? "M" : "L"}${roundTo(xScale(point.hour), 2)},${roundTo(yScale(point[key]), 2)}`).join(" ");
+  }
+
+  function renderSmokeEventChart(result) {
+    clearNode(elements.smokeEventChart);
+    if (!result) {
+      return;
+    }
+    const svg = svgElement("svg", {
+      role: "img",
+      "aria-labelledby": "smokeEventChartTitle smokeEventChartDesc",
+      preserveAspectRatio: "xMidYMid meet"
+    });
+    elements.smokeEventChart.appendChild(svg);
+    const { width, fitted, fontSize } = chartLayout(svg, 760);
+    const height = fitted ? Math.max(280, Math.round(width / 2)) : 380;
+    const margin = fitted ? { top: 26, right: 20, bottom: 48, left: 54 } : { top: 26, right: 26, bottom: 48, left: 62 };
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    const plotWidth = width - margin.left - margin.right;
+    const plotHeight = height - margin.top - margin.bottom;
+    const maxHours = result.steps;
+    const maxSeries = result.series.reduce((max, point) => Math.max(max, point.outdoorPm25, point.indoorUnfilteredPm25, point.indoorFilteredPm25), 0);
+    const yMax = Math.max(60, maxSeries * 1.08);
+    const xScale = (hour) => margin.left + chartScale(hour, 0, maxHours, 0, plotWidth);
+    const yScale = (pm25) => margin.top + plotHeight - chartScale(pm25, 0, yMax, 0, plotHeight);
+
+    const s = result.summary;
+    svg.appendChild(svgElement("title", { id: "smokeEventChartTitle" }, "24-hour indoor versus outdoor PM2.5"));
+    svg.appendChild(svgElement("desc", { id: "smokeEventChartDesc" }, `${result.preset.label}. Outdoor PM2.5 peaks at ${formatPm(s.peakOutdoorPm25)} at hour ${s.peakOutdoorHour}. Indoor without filtration peaks at ${formatPm(s.peakIndoorUnfilteredPm25)}. Indoor with filtration peaks at ${formatPm(s.peakIndoorFilteredPm25)}. Cumulative exposure is reduced by ${formatNumber(s.cumulativeReductionPercent, 1)} percent.`));
+
+    // EPA threshold bands.
+    const bands = [
+      { low: 0, high: 9, fill: "var(--good-band)" },
+      { low: 9, high: 35.4, fill: "var(--moderate-band)" },
+      { low: 35.4, high: 55.4, fill: "var(--usg-band)" },
+      { low: 55.4, high: yMax, fill: "var(--unhealthy-band)" }
+    ];
+    for (const band of bands) {
+      const y1 = yScale(Math.min(band.high, yMax));
+      const y2 = yScale(Math.max(band.low, 0));
+      svg.appendChild(svgElement("rect", {
+        x: margin.left,
+        y: y1,
+        width: plotWidth,
+        height: Math.max(0, y2 - y1),
+        fill: band.fill
+      }));
+    }
+
+    // Grid lines and y-axis labels.
+    const yTicks = 5;
+    for (let i = 0; i <= yTicks; i += 1) {
+      const value = (yMax / yTicks) * i;
+      const y = yScale(value);
+      svg.appendChild(svgElement("line", { x1: margin.left, x2: width - margin.right, y1: y, y2: y, "class": "grid-line" }));
+      svg.appendChild(svgElement("text", { x: margin.left - 9, y: y + Math.round(fontSize * 0.33), "text-anchor": "end", "class": "axis-text" }, formatNumber(value, 0)));
+    }
+    // X-axis hour labels every 3 hours.
+    for (let hour = 0; hour <= maxHours; hour += 3) {
+      const x = xScale(hour);
+      svg.appendChild(svgElement("line", { x1: x, x2: x, y1: margin.top, y2: height - margin.bottom, "class": "grid-line", opacity: 0.45 }));
+      svg.appendChild(svgElement("text", { x, y: height - 19, "text-anchor": "middle", "class": "axis-text" }, String(hour)));
+    }
+    svg.appendChild(svgElement("text", { x: margin.left, y: 15, "class": "chart-title-text" }, "PM2.5, µg/m³"));
+    svg.appendChild(svgElement("text", { x: width - margin.right, y: 15, "text-anchor": "end", "class": "axis-text" }, "hour of day"));
+
+    // EPA Good (9.0) and Unhealthy (55.5) threshold guide lines.
+    for (const threshold of [
+      { value: 9.0, label: "Good 9.0", className: "smoke-threshold-good" },
+      { value: 55.5, label: "Unhealthy 55.5", className: "smoke-threshold-unhealthy" }
+    ]) {
+      if (threshold.value <= yMax) {
+        const y = yScale(threshold.value);
+        svg.appendChild(svgElement("line", { x1: margin.left, x2: width - margin.right, y1: y, y2: y, "class": `threshold-line ${threshold.className}` }));
+        svg.appendChild(svgElement("text", { x: width - margin.right - 4, y: y - 5, "text-anchor": "end", "class": "chart-label" }, threshold.label));
+      }
+    }
+
+    // Three curves: outdoor, indoor unfiltered, indoor filtered.
+    svg.appendChild(svgElement("path", { d: smokeEventLinePath(result.series, "outdoorPm25", xScale, yScale), "class": "smoke-path-outdoor" }));
+    svg.appendChild(svgElement("path", { d: smokeEventLinePath(result.series, "indoorUnfilteredPm25", xScale, yScale), "class": "smoke-path-unfiltered" }));
+    svg.appendChild(svgElement("path", { d: smokeEventLinePath(result.series, "indoorFilteredPm25", xScale, yScale), "class": "smoke-path-filtered" }));
+
+    // Scrubber position marker.
+    const scrubberPoint = result.series[Math.min(smokeEventScrubberHour, result.series.length - 1)];
+    if (scrubberPoint) {
+      const cx = xScale(scrubberPoint.hour);
+      svg.appendChild(svgElement("line", { x1: cx, x2: cx, y1: margin.top, y2: height - margin.bottom, "class": "smoke-scrubber-line" }));
+      svg.appendChild(svgElement("circle", { cx, cy: yScale(scrubberPoint.outdoorPm25), r: 5, "class": "smoke-dot-outdoor" }));
+      svg.appendChild(svgElement("circle", { cx, cy: yScale(scrubberPoint.indoorUnfilteredPm25), r: 5, "class": "smoke-dot-unfiltered" }));
+      svg.appendChild(svgElement("circle", { cx, cy: yScale(scrubberPoint.indoorFilteredPm25), r: 5, "class": "smoke-dot-filtered" }));
+    }
+
+    // Legend.
+    const legendY = height - 2;
+    svg.appendChild(svgElement("line", { x1: margin.left, x2: margin.left + 18, y1: legendY - 4, y2: legendY - 4, "class": "smoke-path-outdoor" }));
+    svg.appendChild(svgElement("text", { x: margin.left + 24, y: legendY, "class": "axis-text" }, "Outdoor"));
+    svg.appendChild(svgElement("line", { x1: margin.left + 110, x2: margin.left + 128, y1: legendY - 4, y2: legendY - 4, "class": "smoke-path-unfiltered" }));
+    svg.appendChild(svgElement("text", { x: margin.left + 134, y: legendY, "class": "axis-text" }, "Indoor, no cleaner"));
+    svg.appendChild(svgElement("line", { x1: margin.left + 280, x2: margin.left + 298, y1: legendY - 4, y2: legendY - 4, "class": "smoke-path-filtered" }));
+    svg.appendChild(svgElement("text", { x: margin.left + 304, y: legendY, "class": "axis-text" }, "Indoor, filtered"));
+  }
+
+  function renderSmokeEventScrubberReadout(result) {
+    if (!result) {
+      elements.smokeEventScrubberReadout.textContent = "Hour 0";
+      return;
+    }
+    const hour = Math.min(smokeEventScrubberHour, result.series.length - 1);
+    const point = result.series[hour];
+    if (!point) {
+      elements.smokeEventScrubberReadout.textContent = `Hour ${hour}`;
+      return;
+    }
+    const parts = [
+      `Hour ${point.hour}`,
+      `outdoor ${formatPm(point.outdoorPm25)} (AQI ${point.outdoorAqi}${engine.aqiScaleNote(point.outdoorAqi)})`,
+      `indoor no cleaner ${formatPm(point.indoorUnfilteredPm25)}`,
+      `indoor filtered ${formatPm(point.indoorFilteredPm25)}`
+    ];
+    elements.smokeEventScrubberReadout.textContent = parts.join(", ");
+    elements.smokeEventScrubber.setAttribute("aria-valuenow", String(point.hour));
+    elements.smokeEventScrubber.setAttribute("aria-valuetext", parts.join(", "));
+  }
+
+  function renderSmokeEventTelemetry(result) {
+    clearNode(elements.smokeEventTelemetry);
+    if (!result) {
+      return;
+    }
+    const s = result.summary;
+    const cards = [
+      {
+        title: "Peak Indoor PM2.5 Avoided",
+        big: formatPm(s.peakAvoidedPm25),
+        lines: [
+          `Without filtration: ${formatPm(s.peakIndoorUnfilteredPm25)} (${s.peakIndoorUnfilteredCategory}).`,
+          `With filtration: ${formatPm(s.peakIndoorFilteredPm25)} (${s.peakIndoorFilteredCategory}).`,
+          s.peakAvoidedCategoryDrop ? `EPA category drop: ${s.peakAvoidedCategoryDrop}.` : "Same EPA category at peak."
+        ]
+      },
+      {
+        title: "24-Hour Cumulative Exposure Avoided",
+        big: `${formatNumber(s.cumulativeAvoidedDoseUgHPerM3, 1)} µg·h/m³`,
+        lines: [
+          `Without filtration: ${formatNumber(s.cumulativeUnfilteredDoseUgHPerM3, 1)} µg·h/m³.`,
+          `With filtration: ${formatNumber(s.cumulativeFilteredDoseUgHPerM3, 1)} µg·h/m³.`,
+          `Reduction: ${formatNumber(s.cumulativeReductionPercent, 1)}%.`
+        ]
+      },
+      {
+        title: "Time Below 9.0 µg/m³ Good After Plume",
+        big: s.staysAboveGoodFiltered ? "Stays above 9.0" : `Hour ${s.timeToGoodFilteredHour}`,
+        lines: [
+          s.staysAboveGoodUnfiltered ? "No cleaner: stays above 9.0 through hour 24." : `No cleaner: returns below 9.0 at hour ${s.timeToGoodUnfilteredHour}.`,
+          s.staysAboveGoodFiltered ? "Filtered: stays above 9.0 through hour 24." : `Filtered: returns below 9.0 at hour ${s.timeToGoodFilteredHour}.`,
+          s.anyOutdoorBeyondEpaScale ? "Outdoor AQI exceeds the EPA 0-500 scale at some hours." : "Outdoor AQI stays within the EPA 0-500 scale."
+        ]
+      }
+    ];
+    for (const card of cards) {
+      const node = makeElement("article", "smoke-telemetry-card");
+      node.appendChild(makeElement("h3", null, card.title));
+      node.appendChild(makeElement("strong", "smoke-telemetry-big", card.big));
+      for (const line of card.lines) {
+        node.appendChild(makeElement("span", null, line));
+      }
+      elements.smokeEventTelemetry.appendChild(node);
+    }
+  }
+
+  function renderSmokeEvent() {
+    if (!currentSmokeEvent) {
+      clearNode(elements.smokeEventChart);
+      clearNode(elements.smokeEventTelemetry);
+      elements.smokeEventNote.textContent = "waiting for valid input";
+      elements.smokeEventChart.appendChild(errorNote("Smoke event simulator paused", "Fix the planner inputs to run the 24-hour timeline."));
+      return;
+    }
+    elements.smokeEventNote.textContent = currentSmokeEvent.preset.label;
+    renderSmokeEventChart(currentSmokeEvent);
+    renderSmokeEventScrubberReadout(currentSmokeEvent);
+    renderSmokeEventTelemetry(currentSmokeEvent);
+  }
+
+  function updateSmokeEvent() {
+    if (!currentResult) {
+      currentSmokeEvent = null;
+      renderSmokeEvent();
+      return;
+    }
+    try {
+      currentSmokeEvent = engine.simulateSmokeEvent24h(state.input, activeSmokeEventId);
+    } catch (error) {
+      currentSmokeEvent = null;
+    }
+    renderSmokeEvent();
+  }
+
   function renderMasks(result) {
     clearNode(elements.maskGrid);
     const indoorPm25 = result.end.filteredPm25;
@@ -1358,6 +1592,7 @@
     currentResult = null;
     currentComparison = null;
     currentFleetPlan = null;
+    currentSmokeEvent = null;
     elements.resultNarrative.textContent = "The forecast is paused until every planner input is valid.";
     elements.steadyAqi.textContent = "-";
     elements.steadyCategory.textContent = "Check inputs";
@@ -1402,6 +1637,10 @@
     elements.fleetSummaryGrid.appendChild(errorNote("Fleet summary paused", "Fix the planner inputs to plan a multi-room rollout."));
     clearNode(elements.fleetBudgetNote);
     elements.fleetRolloutNote.textContent = "waiting for valid input";
+    clearNode(elements.smokeEventChart);
+    elements.smokeEventChart.appendChild(errorNote("Smoke event simulator paused", message));
+    clearNode(elements.smokeEventTelemetry);
+    elements.smokeEventNote.textContent = "waiting for valid input";
     renderPrintError("Fix the planner inputs before printing an action brief.");
   }
 
@@ -1413,6 +1652,9 @@
     renderCostChart(currentComparison, state.input);
     if (currentFleetPlan) {
       renderFleetChart(currentFleetPlan);
+    }
+    if (currentSmokeEvent) {
+      renderSmokeEventChart(currentSmokeEvent);
     }
   }
 
@@ -1426,6 +1668,7 @@
     renderSavings(currentComparison);
     renderMasks(currentResult);
     renderFleetRollout(currentFleetPlan);
+    renderSmokeEvent();
   }
 
   function updateModel() {
@@ -1449,6 +1692,7 @@
         hoursPerDay: state.input.hoursPerDay,
         electricityRatePerKwh: state.input.electricityRatePerKwh
       });
+      updateSmokeEvent();
       renderAll();
       if (!state.activeScenario) {
         setMessage("Custom plan autosaved locally.", "success");
@@ -1607,6 +1851,61 @@
     });
   }
 
+  function bindSmokeEventControls() {
+    elements.smokeEventPresets.addEventListener("click", (event) => {
+      const button = event.target.closest(".smoke-event-preset-button");
+      if (!button) {
+        return;
+      }
+      activeSmokeEventId = button.dataset.preset;
+      smokeEventScrubberHour = 0;
+      elements.smokeEventScrubber.value = "0";
+      for (const node of Array.from(elements.smokeEventPresets.childNodes || [])) {
+        if (node.dataset && node.dataset.preset !== undefined) {
+          node.setAttribute("aria-pressed", node.dataset.preset === activeSmokeEventId ? "true" : "false");
+        }
+      }
+      updateSmokeEvent();
+    });
+    elements.smokeEventScrubber.addEventListener("input", () => {
+      const value = Number(elements.smokeEventScrubber.value);
+      smokeEventScrubberHour = Number.isFinite(value) ? Math.max(0, Math.min(24, Math.round(value))) : 0;
+      if (currentSmokeEvent) {
+        renderSmokeEventChart(currentSmokeEvent);
+        renderSmokeEventScrubberReadout(currentSmokeEvent);
+      }
+    });
+    elements.smokeEventScrubber.addEventListener("keydown", (event) => {
+      const max = currentSmokeEvent ? currentSmokeEvent.series.length - 1 : 24;
+      let next = smokeEventScrubberHour;
+      if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
+        next = Math.max(0, smokeEventScrubberHour - 1);
+      } else if (event.key === "ArrowRight" || event.key === "ArrowUp") {
+        next = Math.min(max, smokeEventScrubberHour + 1);
+      } else if (event.key === "Home") {
+        next = 0;
+      } else if (event.key === "End") {
+        next = max;
+      } else {
+        return;
+      }
+      event.preventDefault();
+      smokeEventScrubberHour = next;
+      elements.smokeEventScrubber.value = String(next);
+      if (currentSmokeEvent) {
+        renderSmokeEventChart(currentSmokeEvent);
+        renderSmokeEventScrubberReadout(currentSmokeEvent);
+      }
+    });
+    elements.downloadSmokeEventCsvButton.addEventListener("click", () => {
+      if (!requireResult() || !currentSmokeEvent) {
+        return;
+      }
+      downloadBlob("airsafe-smoke-event-24h.csv", "text/csv;charset=utf-8", engine.exportSmokeEventCsv(currentSmokeEvent));
+      setMessage("24-hour smoke event CSV downloaded.", "success");
+    });
+  }
+
   function bindThemeAndPrint() {
     elements.themeToggle.addEventListener("click", () => {
       const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
@@ -1679,10 +1978,12 @@
     syncControls();
     renderFleetControls();
     renderScenarioButtons();
+    renderSmokeEventPresetButtons();
     renderChecklist();
     bindSimpleControls();
     bindFleetControls();
     bindScenarioControls();
+    bindSmokeEventControls();
     bindExportControls();
     bindThemeAndPrint();
     bindResize();

@@ -245,6 +245,26 @@
           <div class="fleet-budget-note" id="fleetBudgetNote"></div>
         </section>
 
+        <section class="panel smoke-event-panel" aria-labelledby="smoke-event-heading">
+          <div class="panel-heading">
+            <h2 id="smoke-event-heading">24-Hour Smoke Event Simulator</h2>
+            <span class="chart-note" id="smokeEventNote">-</span>
+          </div>
+          <div class="smoke-event-presets" id="smokeEventPresets" role="group" aria-label="Smoke event presets"></div>
+          <div class="chart-wrap" id="smokeEventChart"></div>
+          <div class="smoke-event-scrubber-row">
+            <label class="smoke-event-scrubber-label" for="smokeEventScrubber" id="smokeEventScrubberLabel">Hour</label>
+            <input type="range" id="smokeEventScrubber" class="smoke-event-scrubber" min="0" max="24" step="1" value="0"
+              role="slider" aria-valuemin="0" aria-valuemax="24" aria-valuenow="0"
+              aria-label="Scrub through the 24-hour smoke event timeline" aria-describedby="smokeEventScrubberReadout">
+            <output class="smoke-event-scrubber-readout" id="smokeEventScrubberReadout" for="smokeEventScrubber" aria-live="polite">Hour 0</output>
+          </div>
+          <div class="smoke-event-telemetry" id="smokeEventTelemetry"></div>
+          <div class="smoke-event-actions">
+            <button class="button button-secondary" type="button" id="downloadSmokeEventCsvButton">CSV 24-hour timeline</button>
+          </div>
+        </section>
+
         <section class="panel masks-panel" aria-labelledby="masks-heading">
           <div class="panel-heading">
             <h2 id="masks-heading">Mask protection estimator</h2>
