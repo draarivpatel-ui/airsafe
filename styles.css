@@ -287,6 +287,18 @@ h3 {
   background: var(--primary-soft);
 }
 
+/* Copied-state feedback: WCAG AA text (>=4.5:1) and border (>=3.0:1) in both themes. */
+.button-secondary.copied {
+  border-color: var(--success);
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.button-secondary.copied:hover {
+  border-color: var(--success);
+  background: var(--success-soft);
+}
+
 .text-button {
   border: 0;
   border-radius: 999px;

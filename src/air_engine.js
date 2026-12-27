@@ -1856,6 +1856,400 @@
     };
   }
 
+  // --- Room share hash (v7): zero-backend shareable plan links ---
+
+  const ROOM_HASH_VERSION = 1;
+  const ROOM_HASH_PREFIX = "room=";
+  // Strict key whitelist. Decoding rejects any key not listed here, which also
+  // blocks __proto__, constructor, and prototype pollution attempts.
+  const ROOM_HASH_KEYS = ["v", "u", "l", "w", "h", "m", "a", "p", "e", "c", "f", "d", "i", "k", "s", "t", "y", "r"];
+  const HASH_UNITS = ["imperial", "metric"];
+  const HASH_OUTDOOR_MODES = ["aqi", "pm25"];
+  const HASH_ENVELOPES = ["tight", "average", "leaky", "custom"];
+  const HASH_SPEEDS = ["medium", "high", "standard"];
+  const B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+  // Base64url helpers that work in both browser and Node without atob or btoa.
+  function base64UrlEncode(text) {
+    const bytes = [];
+    for (let i = 0; i < text.length; i += 1) {
+      const code = text.charCodeAt(i);
+      if (code < 0x80) {
+        bytes.push(code);
+      } else if (code < 0x800) {
+        bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+      } else {
+        bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+      }
+    }
+    let result = "";
+    for (let i = 0; i < bytes.length; i += 3) {
+      const b0 = bytes[i];
+      const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+      const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+      result += B64_CHARS[b0 >> 2];
+      result += B64_CHARS[((b0 & 0x03) << 4) | (b1 >> 4)];
+      if (i + 1 < bytes.length) {
+        result += B64_CHARS[((b1 & 0x0f) << 2) | (b2 >> 6)];
+      }
+      if (i + 2 < bytes.length) {
+        result += B64_CHARS[b2 & 0x3f];
+      }
+    }
+    return result;
+  }
+
+  function base64UrlDecode(encoded) {
+    if (typeof encoded !== "string" || encoded.length === 0 || encoded.length > 4096) {
+      throw new Error("Invalid hash payload length.");
+    }
+    const bytes = [];
+    let buffer = 0;
+    let bits = 0;
+    for (const char of encoded) {
+      const value = B64_CHARS.indexOf(char);
+      if (value === -1) {
+        throw new Error("Invalid base64url character.");
+      }
+      buffer = (buffer << 6) | value;
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        bytes.push((buffer >> bits) & 0xff);
+      }
+    }
+    let result = "";
+    for (let i = 0; i < bytes.length; i += 1) {
+      const b = bytes[i];
+      if (b < 0x80) {
+        result += String.fromCharCode(b);
+      } else if (b < 0xe0 && i + 1 < bytes.length) {
+        result += String.fromCharCode(((b & 0x1f) << 6) | (bytes[i + 1] & 0x3f));
+        i += 1;
+      } else if (i + 2 < bytes.length) {
+        result += String.fromCharCode(((b & 0x0f) << 12) | ((bytes[i + 1] & 0x3f) << 6) | (bytes[i + 2] & 0x3f));
+        i += 2;
+      } else {
+        throw new Error("Truncated UTF-8 sequence.");
+      }
+    }
+    return result;
+  }
+
+  function hashCleanerEncode(cleaner) {
+    const item = serializableCleaner(cleaner);
+    const parts = [item.type, String(item.count)];
+    if (item.speed !== undefined) {
+      parts.push(item.speed);
+    }
+    if (item.type === "custom") {
+      parts.push(String(roundTo(item.cfm, 4)), String(roundTo(item.watts, 4)), String(roundTo(item.upfrontCost, 4)), String(roundTo(item.replacementFilterCost, 4)), String(roundTo(item.filterIntervalMonths, 4)));
+    } else if (item.filterIntervalMonths !== undefined) {
+      parts.push(String(roundTo(item.filterIntervalMonths, 4)));
+    }
+    return parts.join(".");
+  }
+
+  function hashCleanerDecode(text) {
+    if (typeof text !== "string" || text.length === 0 || text.length > 256) {
+      return null;
+    }
+    const parts = text.split(".");
+    const type = parts[0];
+    if (!CLEANER_PRESETS[type]) {
+      return null;
+    }
+    const count = Number(parts[1]);
+    if (!Number.isInteger(count) || count < 1 || count > 20) {
+      return null;
+    }
+    const cleaner = { type, count };
+    if (type === "corsi_rosenthal") {
+      const speed = parts[2] || "medium";
+      if (speed !== "medium" && speed !== "high") {
+        return null;
+      }
+      cleaner.speed = speed;
+      if (parts.length > 3) {
+        const interval = Number(parts[3]);
+        if (!Number.isFinite(interval) || interval <= 0 || interval > 120) {
+          return null;
+        }
+        cleaner.filterIntervalMonths = interval;
+      }
+    } else if (type === "custom") {
+      if (parts.length < 7) {
+        return null;
+      }
+      const cfm = Number(parts[2]);
+      const watts = Number(parts[3]);
+      const upfrontCost = Number(parts[4]);
+      const replacementFilterCost = Number(parts[5]);
+      const filterIntervalMonths = Number(parts[6]);
+      if (!Number.isFinite(cfm) || cfm <= 0 || cfm > 100000) {
+        return null;
+      }
+      if (!Number.isFinite(watts) || watts < 0 || watts > 100000) {
+        return null;
+      }
+      if (!Number.isFinite(upfrontCost) || upfrontCost < 0 || upfrontCost > 1000000) {
+        return null;
+      }
+      if (!Number.isFinite(replacementFilterCost) || replacementFilterCost < 0 || replacementFilterCost > 1000000) {
+        return null;
+      }
+      if (!Number.isFinite(filterIntervalMonths) || filterIntervalMonths <= 0 || filterIntervalMonths > 120) {
+        return null;
+      }
+      cleaner.cfm = cfm;
+      cleaner.watts = watts;
+      cleaner.upfrontCost = upfrontCost;
+      cleaner.replacementFilterCost = replacementFilterCost;
+      cleaner.filterIntervalMonths = filterIntervalMonths;
+    } else if (parts.length > 2) {
+      const interval = Number(parts[2]);
+      if (!Number.isFinite(interval) || interval <= 0 || interval > 120) {
+        return null;
+      }
+      cleaner.filterIntervalMonths = interval;
+    }
+    return cleaner;
+  }
+
+  function encodeRoomHash(input) {
+    const n = normalizeInput(input);
+    const errors = validateInput(n);
+    if (errors.length > 0) {
+      throw new Error(`Cannot share invalid AirSafe input: ${errors.join(" ")}`);
+    }
+    const compact = {
+      v: ROOM_HASH_VERSION,
+      u: HASH_UNITS.indexOf(n.units),
+      l: roundTo(n.room.length, 4),
+      w: roundTo(n.room.width, 4),
+      h: roundTo(n.room.height, 4),
+      m: HASH_OUTDOOR_MODES.indexOf(n.outdoorMode),
+      a: roundTo(n.outdoorAqi, 4),
+      p: roundTo(n.outdoorPm25, 4),
+      e: HASH_ENVELOPES.indexOf(n.envelope),
+      f: roundTo(n.penetrationFactor, 4),
+      d: roundTo(n.depositionRatePerHour, 4),
+      t: roundTo(n.durationMinutes, 4),
+      y: roundTo(n.hoursPerDay, 4),
+      r: roundTo(n.electricityRatePerKwh, 4),
+      s: [
+        n.indoorSource.type,
+        roundTo(n.indoorSource.rateUgPerHour, 4),
+        roundTo(n.indoorSource.startMinute, 4),
+        roundTo(n.indoorSource.durationMinutes, 4),
+        n.indoorSource.continuous ? 1 : 0
+      ]
+    };
+    if (n.envelope === "custom") {
+      compact.c = roundTo(n.customAch, 4);
+    }
+    if (n.initialIndoorPm25 !== null) {
+      compact.i = roundTo(n.initialIndoorPm25, 4);
+    }
+    if (n.cleaners.length > 0) {
+      compact.k = n.cleaners.map(hashCleanerEncode);
+    }
+    return ROOM_HASH_PREFIX + base64UrlEncode(JSON.stringify(compact));
+  }
+
+  // Returns a normalized input object, or null when the hash is malformed or
+  // hostile. Callers dismiss null silently with no console output.
+  function decodeRoomHash(hash) {
+    try {
+      if (typeof hash !== "string") {
+        return null;
+      }
+      let payload = hash;
+      if (payload.startsWith("#")) {
+        payload = payload.slice(1);
+      }
+      if (!payload.startsWith(ROOM_HASH_PREFIX)) {
+        return null;
+      }
+      payload = payload.slice(ROOM_HASH_PREFIX.length);
+      const json = base64UrlDecode(payload);
+      const parsed = JSON.parse(json);
+      if (!isPlainObject(parsed)) {
+        return null;
+      }
+      // Strict key whitelist: reject anything unexpected, including __proto__.
+      for (const key of Object.keys(parsed)) {
+        if (!ROOM_HASH_KEYS.includes(key)) {
+          return null;
+        }
+      }
+      if (parsed.v !== ROOM_HASH_VERSION) {
+        return null;
+      }
+      const units = HASH_UNITS[parsed.u];
+      const outdoorMode = HASH_OUTDOOR_MODES[parsed.m];
+      const envelope = HASH_ENVELOPES[parsed.e];
+      if (!units || !outdoorMode || !envelope) {
+        return null;
+      }
+      // Numeric fields must be finite numbers within their valid ranges.
+      // Null, wrong-typed, non-finite, negative, and out-of-range values
+      // reject the whole hash rather than being silently clamped.
+      const num = (value, min, max) => {
+        if (typeof value !== "number" || !Number.isFinite(value)) {
+          return null;
+        }
+        if (value < min || value > max) {
+          return null;
+        }
+        return value;
+      };
+      const length = num(parsed.l, 0.1, 1000);
+      const width = num(parsed.w, 0.1, 1000);
+      const height = num(parsed.h, 0.1, 1000);
+      const outdoorAqi = num(parsed.a, 0, 999);
+      const outdoorPm25 = num(parsed.p, 0, 2000);
+      const penetrationFactor = num(parsed.f, 0.7, 0.9);
+      const depositionRatePerHour = num(parsed.d, 0, 2);
+      const durationMinutes = num(parsed.t, 30, 360);
+      const hoursPerDay = num(parsed.y, 0.5, 24);
+      const electricityRatePerKwh = num(parsed.r, 0, 2);
+      if (length === null || width === null || height === null || outdoorAqi === null || outdoorPm25 === null ||
+          penetrationFactor === null || depositionRatePerHour === null || durationMinutes === null ||
+          hoursPerDay === null || electricityRatePerKwh === null) {
+        return null;
+      }
+      let customAch = NaN;
+      if (envelope === "custom") {
+        customAch = num(parsed.c, 0.01, 5);
+        if (customAch === null) {
+          return null;
+        }
+      }
+      let initialIndoorPm25 = null;
+      if (parsed.i !== undefined && parsed.i !== null) {
+        initialIndoorPm25 = num(parsed.i, 0, 2000);
+        if (initialIndoorPm25 === null) {
+          return null;
+        }
+      }
+      const cleaners = [];
+      if (parsed.k !== undefined) {
+        if (!Array.isArray(parsed.k) || parsed.k.length > 20) {
+          return null;
+        }
+        for (const item of parsed.k) {
+          const cleaner = hashCleanerDecode(item);
+          if (cleaner === null) {
+            return null;
+          }
+          cleaners.push(cleaner);
+        }
+      }
+      if (!Array.isArray(parsed.s) || parsed.s.length !== 5) {
+        return null;
+      }
+      const sourceType = parsed.s[0];
+      if (!SOURCE_PRESETS[sourceType]) {
+        return null;
+      }
+      const rateUgPerHour = num(parsed.s[1], 0, 1000000);
+      const startMinute = num(parsed.s[2], 0, 360);
+      const sourceDurationMinutes = num(parsed.s[3], 0, 360);
+      const continuous = parsed.s[4] === 1;
+      if (rateUgPerHour === null || startMinute === null || sourceDurationMinutes === null) {
+        return null;
+      }
+      if (typeof parsed.s[4] !== "number" || (parsed.s[4] !== 0 && parsed.s[4] !== 1)) {
+        return null;
+      }
+      const input = {
+        units,
+        room: { length, width, height },
+        outdoorMode,
+        outdoorAqi,
+        outdoorPm25,
+        envelope,
+        penetrationFactor,
+        depositionRatePerHour,
+        initialIndoorPm25,
+        cleaners,
+        indoorSource: {
+          type: sourceType,
+          rateUgPerHour,
+          startMinute,
+          durationMinutes: sourceDurationMinutes,
+          continuous
+        },
+        durationMinutes,
+        hoursPerDay,
+        electricityRatePerKwh
+      };
+      if (envelope === "custom") {
+        input.customAch = customAch;
+      }
+      // Final gate: the reconstructed input must pass the same validation as
+      // typed input, so a hash can never smuggle in an invalid plan.
+      if (validateInput(input).length > 0) {
+        return null;
+      }
+      return normalizeInput(input);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // --- Print filter schedule (v7): ink-friendly one-page action card ---
+
+  function printFilterScheduleContent(result, economics) {
+    if (!result || !result.fleet || !result.room) {
+      throw new Error("A simulation result is required for a filter schedule.");
+    }
+    if (!economics || !Array.isArray(economics.entries)) {
+      throw new Error("An economics analysis is required for a filter schedule.");
+    }
+    const scheduleItems = [];
+    for (const entry of economics.entries) {
+      const intervalText = entry.filterIntervalMonths === 1
+        ? "every month"
+        : `every ${entry.filterIntervalMonths} months`;
+      const countText = entry.replacementFilterCount === 1
+        ? "1 replacement"
+        : `${entry.replacementFilterCount} replacements`;
+      scheduleItems.push(
+        `${entry.label} (x${entry.count}): replace filters ${intervalText}, ${countText} over 5 years at $${roundTo(entry.replacementFilterCost, 2)} total.`
+      );
+    }
+    if (scheduleItems.length === 0) {
+      scheduleItems.push("No purifiers in this plan, so there is no filter replacement schedule.");
+    }
+    const costItems = [
+      `Upfront purifier cost: $${roundTo(economics.entries.reduce((sum, e) => sum + e.upfrontCost, 0), 2)}.`,
+      `Five-year replacement filter cost: $${roundTo(economics.entries.reduce((sum, e) => sum + e.replacementFilterCost, 0), 2)}.`,
+      `Five-year electricity cost: $${roundTo(economics.entries.reduce((sum, e) => sum + e.electricityCost, 0), 2)} at ${roundTo(economics.hoursPerDay, 1)} hours per day and $${roundTo(economics.electricityRatePerKwh, 4)} per kWh.`,
+      `Five-year total ownership cost: $${roundTo(economics.totalCost, 2)}.`
+    ];
+    return {
+      sections: [
+        {
+          title: "Filter replacement schedule",
+          items: scheduleItems
+        },
+        {
+          title: "Five-year cost breakdown",
+          items: costItems
+        },
+        {
+          title: "Boundary notice",
+          items: [
+            "AirSafe is an educational planning tool. It does not measure your air, replace medical advice, or replace a professional building assessment.",
+            "Filter intervals are planning assumptions. Check filters after heavy smoke and replace them when visibly loaded."
+          ]
+        }
+      ]
+    };
+  }
+
   return {
     SCHEMA_VERSION,
     SNAPSHOT_KIND,
@@ -1873,6 +2267,8 @@
     SOURCE_PRESETS,
     MASK_TYPES,
     STARTER_SCENARIOS,
+    ROOM_HASH_VERSION,
+    ROOM_HASH_PREFIX,
     truncatePm25,
     pm25ToAqi,
     aqiToPm25,
@@ -1906,6 +2302,9 @@
     exportSnapshot,
     validateSnapshot,
     restoreSnapshot,
-    defaultInput
+    defaultInput,
+    encodeRoomHash,
+    decodeRoomHash,
+    printFilterScheduleContent
   };
 });

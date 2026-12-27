@@ -46,6 +46,7 @@
     downloadTimeCsvButton: document.getElementById("downloadTimeCsvButton"),
     downloadCostCsvButton: document.getElementById("downloadCostCsvButton"),
     copyMarkdownButton: document.getElementById("copyMarkdownButton"),
+    copyRoomLinkButton: document.getElementById("copyRoomLinkButton"),
     downloadJsonButton: document.getElementById("downloadJsonButton"),
     restoreJsonInput: document.getElementById("restoreJsonInput"),
     formMessage: document.getElementById("formMessage"),
@@ -300,6 +301,29 @@
     } catch (error) {
       return false;
     }
+    return true;
+  }
+
+  // Restores a shared room plan from the #room= URL hash. Malformed or hostile
+  // hashes are dismissed silently: no console output, no user-facing error.
+  function restoreRoomHash() {
+    let hash = "";
+    try {
+      hash = window.location.hash || "";
+    } catch (error) {
+      return false;
+    }
+    if (!hash || hash.indexOf("#room=") !== 0) {
+      return false;
+    }
+    const restored = engine.decodeRoomHash(hash);
+    if (restored === null) {
+      return false;
+    }
+    state.input = restored;
+    state.activeScenario = null;
+    place = "room";
+    markManualEdit();
     return true;
   }
 
@@ -803,6 +827,21 @@
     for (const section of content.sections) {
       appendPrintSection(section.title, section.items);
     }
+    // v7: append the filter replacement schedule and five-year cost breakdown.
+    try {
+      const economics = engine.analyzeEconomics({
+        years: 5,
+        hoursPerDay: state.input.hoursPerDay,
+        electricityRatePerKwh: state.input.electricityRatePerKwh,
+        cleaners: state.input.cleaners
+      });
+      const schedule = engine.printFilterScheduleContent(result, economics);
+      for (const section of schedule.sections) {
+        appendPrintSection(section.title, section.items);
+      }
+    } catch (error) {
+      // The core brief still prints even if the schedule cannot be computed.
+    }
   }
 
   function renderPrintError(message) {
@@ -1279,6 +1318,45 @@
         setMessage("Clipboard was unavailable, so the Markdown brief downloaded instead.", "success");
       }
     });
+    elements.copyRoomLinkButton.addEventListener("click", async () => {
+      if (!requireResult()) {
+        return;
+      }
+      let hash;
+      try {
+        hash = engine.encodeRoomHash(state.input);
+      } catch (error) {
+        setMessage(error.message, "error");
+        return;
+      }
+      const base = window.location.href.split("#")[0];
+      const link = `${base}#${hash}`;
+      const button = elements.copyRoomLinkButton;
+      const originalLabel = button.textContent;
+      try {
+        await navigator.clipboard.writeText(link);
+        button.textContent = "Link copied";
+        button.classList.add("copied");
+        setMessage("Room plan link copied.", "success");
+        setTimeout(() => {
+          button.textContent = originalLabel;
+          button.classList.remove("copied");
+        }, 2000);
+      } catch (error) {
+        button.textContent = "Link copied";
+        button.classList.add("copied");
+        setMessage("Clipboard was unavailable. Copy the link from the address bar after it updates.", "success");
+        try {
+          window.history.replaceState(null, "", `${base}#${hash}`);
+        } catch (historyError) {
+          void historyError;
+        }
+        setTimeout(() => {
+          button.textContent = originalLabel;
+          button.classList.remove("copied");
+        }, 2000);
+      }
+    });
     elements.downloadJsonButton.addEventListener("click", () => {
       try {
         const json = engine.exportSnapshot(state.input, snapshotOptions(state.theme || getSystemTheme()));
@@ -1394,7 +1472,10 @@
   }
 
   function initialize() {
-    restoreAutosavedState();
+    const restoredFromHash = restoreRoomHash();
+    if (!restoredFromHash) {
+      restoreAutosavedState();
+    }
     applyTheme(state.theme);
     syncControls();
     renderFleetControls();

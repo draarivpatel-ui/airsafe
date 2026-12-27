@@ -20,6 +20,8 @@ It runs as plain HTML, CSS, and JavaScript with zero npm dependencies, zero exte
 - Includes a step-by-step Corsi-Rosenthal box shopping, assembly, cardboard shroud, and fan-safety checklist.
 - Estimates effective inhaled PM2.5 and equivalent AQI for no mask, cloth, surgical, well-fitted KN95, and fit-tested N95 masks.
 - Exports a CSV time series, CSV commercial-versus-DIY cost comparison, Markdown action brief, and strictly validated JSON backup.
+- Copies a zero-backend shareable room plan link that encodes the active planner inputs into a validated URL hash (`#room=...`). Opening the link restores the exact room, outdoor air, purifier fleet, and cost assumptions. Malformed or hostile hashes are dismissed silently at boot.
+- Prints an ink-friendly one-page air safety and filter schedule card with the current outdoor AQI (including beyond-scale disclosure above AQI 500), indoor projected PM2.5 and air changes, recommended purifier CADR, a five-year filter replacement schedule with cost breakdown, and an educational boundary notice.
 
 ## Opening the app
 
@@ -34,7 +36,7 @@ For local HTTP opening, run any simple static server in this folder. One zero-de
 python3 -m http.server 8765 --bind 127.0.0.1
 ```
 
-Then open the local server address shown by Python. When served over HTTP, `sw.js` caches the app shell in the versioned `airsafe-v6` cache for repeat offline visits, reading and writing only that named cache.
+Then open the local server address shown by Python. When served over HTTP, `sw.js` caches the app shell in the versioned `airsafe-v7` cache for repeat offline visits, reading and writing only that named cache.
 
 ## Testing
 
@@ -54,7 +56,7 @@ Syntax checks:
 npm run check
 ```
 
-The tests use only the built-in Node test runner. There are no dependencies to install. The suite currently runs 146 tests, all passing, and `npm run check` syntax-checks all 4 JavaScript files (engine, app, service worker, and tests).
+The tests use only the built-in Node test runner. There are no dependencies to install. The suite currently runs 163 tests, all passing, and `npm run check` syntax-checks all 4 JavaScript files (engine, app, service worker, and tests).
 
 ## Model summary
 
@@ -110,6 +112,8 @@ The [Corsi-Rosenthal Foundation](https://corsirosenthalfoundation.org/) has buil
 ## Privacy and offline behavior
 
 AirSafe stores planner state only in the browser's local storage on the same device. It does not send input values, exported files, or usage data anywhere. JSON restore validates the snapshot kind, schema version, supported fields, scenario names, theme values, and model ranges before accepting a file.
+
+The shareable room plan link encodes planner inputs directly in the URL hash, so nothing is sent to a server. The hash uses a strict key whitelist, rejects unknown fields and prototype pollution keys, validates every numeric range, and silently dismisses malformed payloads at boot with zero console errors. The link only works on the same deployment it was copied from, since the hash is resolved entirely in the browser.
 
 ## Health and safety honesty
 
