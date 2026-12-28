@@ -20,6 +20,7 @@ It runs as plain HTML, CSS, and JavaScript with zero npm dependencies, zero exte
 - Plans a multi-room school fleet rollout for 1 to 60 classrooms with a budget cap. Computes DIY Corsi-Rosenthal versus commercial HEPA upfront cost, year-by-year filter and electricity cost, total 5-year cost, exact dollar savings, and how many rooms fit inside the budget, all derived from the active room's exact CADR and unit counts. Renders an inline SVG 5-year cumulative cost chart and includes the summary in the print card and CSV export.
 - Simulates a full 24-hour smoke event with four realistic presets (Wildfire Plume Surge, Overnight Inversion Trap, Rush-Hour Traffic Corridor, Extreme Smoke Day). Uses exact closed-form exponential step integration of the same mass-balance ODE across 24 hourly steps, comparing outdoor PM2.5, indoor PM2.5 with windows closed only, and indoor PM2.5 with the active filtration plan. Renders a pure-DOM SVG curve chart with EPA Good (9.0) and Unhealthy (55.5) threshold guides, an interactive hour scrubber with keyboard support and an aria-live readout, and three live telemetry cards: peak indoor PM2.5 avoided, 24-hour cumulative exposure avoided in µg·h/m³ and percent, and time to return below 9.0 µg/m³ after the plume subsides (honestly showing "Stays above 9.0" when it does not clear). Exports an OWASP-safe CSV of the full timeline and includes a concise summary in the print card.
 - Compares three clean-air options over a 5-year horizon in a deterministic Total Cost of Ownership (TCO) and noise-vs-CADR comparator: Commercial True HEPA, DIY Corsi-Rosenthal MERV-13 Box, and HVAC MERV-13 Upgrade. Computes exact upfront cost, replacement filter cadence (normal versus accelerated wildfire-smoke season), electricity draw from watts times hours times kWh rate, exact CADR delivery, cost per 100 CFM, and annual CADR per dollar. Includes four clickable scenario presets (Standard Classroom, Smoke-Season Family Room, Quiet Bedroom Night Mode, Tight Budget Starter), honest acoustic dBA trade-off disclosure beside every figure, pure-DOM SVG cumulative-cost and annual-CADR-per-dollar charts, OWASP-safe CSV export, and a beforeprint summary. All figures are planning assumptions, not vendor quotes or lab measurements.
+- Models filter dust loading during multi-day smoke events (v11). Couples the same well-mixed mass-balance ODE to a filter dust-loading model across 24-hour, 48-hour, 72-hour, and 7-day smoke timelines. Tracks cumulative particle mass captured by each filter, computes delivered CADR degradation as filters load, reports the lowest eACH during the event, determines the minimum purifier count that holds the 5 eACH target with degradation, and schedules exact filter replacement times when loading crosses the threshold. Includes four smoke event timeline presets, three filter type presets (MERV-13 1 inch, MERV-13 4 inch, True HEPA H13), a pure-DOM SVG CADR degradation chart with rated-CADR reference line and replacement markers, OWASP-safe CSV export of the full timeline, and a beforeprint summary. Dust holding capacities and the linear degradation curve are planning assumptions, not lab measurements.
 - Includes a step-by-step Corsi-Rosenthal box shopping, assembly, cardboard shroud, and fan-safety checklist.
 - Estimates effective inhaled PM2.5 and equivalent AQI for no mask, cloth, surgical, well-fitted KN95, and fit-tested N95 masks.
 - Exports a CSV time series, CSV commercial-versus-DIY cost comparison, CSV multi-room fleet rollout budget, Markdown action brief, and strictly validated JSON backup.
@@ -39,7 +40,7 @@ For local HTTP opening, run any simple static server in this folder. One zero-de
 python3 -m http.server 8765 --bind 127.0.0.1
 ```
 
-Then open the local server address shown by Python. When served over HTTP, `sw.js` caches the app shell in the versioned `airsafe-v10` cache for repeat offline visits, reading and writing only that named cache.
+Then open the local server address shown by Python. When served over HTTP, `sw.js` caches the app shell in the versioned `airsafe-v11` cache for repeat offline visits, reading and writing only that named cache.
 
 ## Testing
 
@@ -59,7 +60,7 @@ Syntax checks:
 npm run check
 ```
 
-The tests use only the built-in Node test runner. There are no dependencies to install. The suite currently runs 240 tests, all passing, and `npm run check` syntax-checks all 5 JavaScript files (engine, TCO comparator, app, service worker, and tests).
+The tests use only the built-in Node test runner. There are no dependencies to install. The suite currently runs 269 tests, all passing, and `npm run check` syntax-checks all 6 JavaScript files (engine, TCO comparator, smoke-load estimator, app, service worker, and tests).
 
 ## Model summary
 
@@ -95,6 +96,24 @@ Three curves are compared: outdoor PM2.5, indoor PM2.5 with windows closed and n
 
 The 5 or more eACH target is CDC and NIOSH advice, not a guarantee of safety, and using it for smoke is this app's choice. Real buildings are not perfectly mixed, filter performance changes as filters load, and infiltration varies with wind, temperature, open doors, and mechanical ventilation.
 
+### Smoke event filter-loading estimator (v11)
+
+The filter-loading estimator couples the same well-mixed mass-balance ODE to a filter dust-loading model across a multi-hour or multi-day smoke timeline. Within each one-hour step the outdoor concentration is constant, so the indoor concentration follows the exact closed-form exponential solution with the filtration loss term computed from the CADR at the start of the hour. Each filter's captured mass then updates using the average indoor concentration over the step:
+
+```text
+massCaptureRateUgPerHour = effectiveCADR_m3h * C_avg_ugPerM3 * particleMassMultiplier
+cumulativeMassGrams += massCaptureRateUgPerHour * dtHours / 1e6
+loadingFraction = cumulativeMassGrams / dustHoldingCapacityGrams
+cadrRetention = max(0, 1 - loadingFraction)
+effectiveCADR = ratedCADR * cadrRetention
+```
+
+The particle mass multiplier (default 2.0) accounts for the fact that filters capture particles across the full size range, not just PM2.5. During wildfire smoke the total suspended particle mass is typically 1.5 to 3 times the PM2.5 mass. When a filter crosses the replacement threshold (default 80 percent of dust holding capacity), it is swapped for a fresh one at the top of the next hour and its loading resets.
+
+The minimum purifier count search runs a deterministic incremental trial from 1 upward, re-simulating the full timeline for each count with degradation and mid-event swaps, until the lowest eACH across every hour stays at or above the target.
+
+Dust holding capacities (80 g for MERV-13 1 inch, 250 g for MERV-13 4 inch, 400 g for True HEPA H13) and the linear CADR degradation curve are conservative planning assumptions, not lab measurements. Real filter life varies with particle size distribution, humidity, fan curve, and media area. PM2.5 mass concentrations are small in absolute terms, so measurable CADR degradation typically requires multi-day events or severely under-filtered rooms; the estimator reports honestly when no replacement is needed within the modeled window.
+
 ## Built-in purifier assumptions
 
 The commercial presets are planning examples, not endorsements:
@@ -127,6 +146,9 @@ Electricity and runtime can be changed in the interface or the JSON backup. Cust
 | TCO comparator: commercial HEPA 240 CFM, 60 W, $220 upfront, $60 filter per 12 months (6 months in smoke season), 52 dBA | Planning assumptions aligned with the medium living-room HEPA preset above. Noise is a typical A-weighted level at one meter, not a lab measurement. |
 | TCO comparator: DIY Corsi-Rosenthal 450 CFM, 75 W, $65 upfront, $40 filter set per 6 months (3 months in smoke season), 62 dBA | Planning assumptions aligned with the CR box preset above. Box fans are louder than commercial units; the dBA figure is a typical planning value, not a measurement. |
 | TCO comparator: HVAC MERV-13 upgrade 200 CFM, 0 incremental W, $40 upfront, $20 filter per 3 months (1 month in smoke season), 48 dBA | Planning assumptions. Zero incremental watts because the existing blower already runs for heating and cooling. CADR depends on the actual system airflow. Noise is a typical register-level planning value. |
+| Filter-loading DHC: MERV-13 1 inch 80 g, MERV-13 4 inch 250 g, True HEPA H13 400 g | Conservative planning assumptions for smoke-specific dust holding capacity. Real DHC varies with media area, pleat depth, and particle size distribution. Thin 1 inch media loads fastest during heavy smoke. |
+| Filter-loading particle mass multiplier 2.0 | Planning assumption within the published 1.5 to 3 times range for total suspended particle mass versus PM2.5 during wildfire smoke, because filters capture all particle sizes, not just PM2.5. |
+| Filter-loading linear CADR degradation | Simplification of the real pressure-drop curve. Delivered CADR falls in proportion to the fraction of dust holding capacity used. Real degradation is nonlinear and depends on the fan curve. |
 
 The [Corsi-Rosenthal Foundation](https://corsirosenthalfoundation.org/) has build instructions and background on the boxes.
 

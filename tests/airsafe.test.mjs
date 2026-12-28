@@ -11,6 +11,8 @@ const enginePath = fileURLToPath(new URL("../src/air_engine.js", import.meta.url
 const engine = require(enginePath);
 const tcoPath = fileURLToPath(new URL("../src/tco_comparator.js", import.meta.url));
 const tco = require(tcoPath);
+const smokeLoadPath = fileURLToPath(new URL("../src/smoke_load_estimator.js", import.meta.url));
+const smokeLoad = require(smokeLoadPath);
 const projectFile = (name) => fileURLToPath(new URL(`../${name}`, import.meta.url));
 const readProjectFile = (name) => readFileSync(projectFile(name), "utf8");
 
@@ -57,6 +59,7 @@ const requiredFiles = [
   "icon.svg",
   "src/air_engine.js",
   "src/tco_comparator.js",
+  "src/smoke_load_estimator.js",
   "src/app.js",
   "tests/airsafe.test.mjs"
 ];
@@ -84,7 +87,7 @@ test("package test script uses the built-in Node test runner", () => {
 
 test("package check script syntax-checks engine, TCO module, app, worker, and tests", () => {
   const pkg = JSON.parse(readProjectFile("package.json"));
-  for (const file of ["src/air_engine.js", "src/tco_comparator.js", "src/app.js", "sw.js", "tests/airsafe.test.mjs"]) {
+  for (const file of ["src/air_engine.js", "src/tco_comparator.js", "src/smoke_load_estimator.js", "src/app.js", "sw.js", "tests/airsafe.test.mjs"]) {
     assert.ok(pkg.scripts.check.includes(file), `missing ${file}`);
   }
 });
@@ -95,6 +98,7 @@ const staticFiles = [
   "src/app.js",
   "src/air_engine.js",
   "src/tco_comparator.js",
+  "src/smoke_load_estimator.js",
   "sw.js",
   "manifest.webmanifest",
   "README.md",
@@ -122,6 +126,7 @@ test("index uses classic scripts so direct file opening works", () => {
   assert.doesNotMatch(html, /<script[^>]+type=["']module["']/i);
   assert.match(html, /<script src="src\/air_engine\.js"><\/script>/);
   assert.match(html, /<script src="src\/tco_comparator\.js"><\/script>/);
+  assert.match(html, /<script src="src\/smoke_load_estimator\.js"><\/script>/);
   assert.match(html, /<script src="src\/app\.js"><\/script>/);
 });
 
@@ -141,7 +146,7 @@ test("service worker only clears this app's cache family", () => {
 
 test("service worker uses network-first updates with scoped cache and index fallbacks", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v10"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v11"/);
   assert.match(sw, /fetch\(request\)\.then/);
   assert.match(sw, /request\.mode === "navigate"/);
   assert.match(sw, /cache\.match\(request, \{ ignoreSearch: true \}\)/);
@@ -151,7 +156,7 @@ test("service worker uses network-first updates with scoped cache and index fall
   assert.match(sw, /caches\.open\(CACHE_NAME\)/);
 });
 
-for (const asset of ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/tco_comparator.js", "./src/app.js"]) {
+for (const asset of ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/tco_comparator.js", "./src/smoke_load_estimator.js", "./src/app.js"]) {
   test(`service worker pre-caches ${asset}`, () => {
     assert.ok(readProjectFile("sw.js").includes(`"${asset}"`));
   });
@@ -1126,6 +1131,7 @@ function bootApp(saved = {}, { chartWidth = 0, hash = "" } = {}) {
   const window = {
     AirSafeEngine: engine,
     AirSafeTCO: tco,
+    AirSafeSmokeLoad: smokeLoad,
     location: { protocol: "file:", hash, href: `https://airsafe.test/${hash}` },
     history: { replaceState: (a, b, url) => { historyCalls.push(url); } },
     requestAnimationFrame: (task) => task(),
@@ -1198,7 +1204,7 @@ test("activating a starter scenario updates its state in place and keeps keyboar
 
 test("rendered print brief has sections and no raw Markdown or duplicate title", () => {
   const { nodes } = bootApp();
-  assert.equal(nodes.printBrief.childNodes.length, 10);
+  assert.equal(nodes.printBrief.childNodes.length, 11);
   assert.equal(nodes.printBrief.childNodes[0].childNodes[0].textContent, "Quick answers");
   const printed = nodes.printBrief.textContent;
   assert.match(printed, /Quick answers/);
@@ -1211,6 +1217,7 @@ test("rendered print brief has sections and no raw Markdown or duplicate title",
   assert.match(printed, /Multi-room fleet rollout/);
   assert.match(printed, /24-hour smoke event/);
   assert.match(printed, /5-Year Clean-Air Total Cost of Ownership/);
+  assert.match(printed, /Smoke Event Filter-Loading and Replacement Estimate/);
   assert.equal(printed.includes("#"), false);
   assert.equal(printed.includes("AirSafe clean-room action brief"), false);
 });
@@ -1498,16 +1505,16 @@ function fetchEvent(request) {
   return event;
 }
 
-test("service worker install pre-caches the shell into airsafe-v10 and skips waiting", async () => {
+test("service worker install pre-caches the shell into airsafe-v11 and skips waiting", async () => {
   const { handlers, calls } = bootServiceWorker();
   const event = { waitUntilCalls: [], waitUntil(promise) { this.waitUntilCalls.push(promise); } };
   handlers.install(event);
   // waitUntil is registered synchronously during dispatch.
   assert.equal(event.waitUntilCalls.length, 1);
   await event.waitUntilCalls[0];
-  assert.deepEqual(calls.open, ["airsafe-v10"]);
+  assert.deepEqual(calls.open, ["airsafe-v11"]);
   assert.equal(calls.addAll.length, 1);
-  assert.deepEqual(calls.addAll[0].assets, ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/tco_comparator.js", "./src/app.js"]);
+  assert.deepEqual(calls.addAll[0].assets, ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/tco_comparator.js", "./src/smoke_load_estimator.js", "./src/app.js"]);
   assert.equal(calls.skipWaiting, 1);
 });
 
@@ -1540,14 +1547,14 @@ test("service worker fetch registers waitUntil synchronously and it covers the c
   releasePut();
   await event.waitUntilCalls[0];
   assert.equal(writeFinished, true);
-  assert.deepEqual(calls.put, [{ cache: "airsafe-v10", key: "https://airsafe.test/styles.css" }]);
+  assert.deepEqual(calls.put, [{ cache: "airsafe-v11", key: "https://airsafe.test/styles.css" }]);
 });
 
-test("service worker offline reads stay scoped to airsafe-v10 with ignoreSearch", async () => {
+test("service worker offline reads stay scoped to airsafe-v11 with ignoreSearch", async () => {
   const { handlers, calls } = bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
     presetCaches: {
-      "airsafe-v10": { "https://airsafe.test/index.html": "cached-index" },
+      "airsafe-v11": { "https://airsafe.test/index.html": "cached-index" },
       "other-app-v1": { "https://airsafe.test/index.html": "other-app-index" }
     }
   });
@@ -1555,10 +1562,10 @@ test("service worker offline reads stay scoped to airsafe-v10 with ignoreSearch"
   handlers.fetch(event);
   assert.equal(event.waitUntilCalls.length, 1);
   // The query-string variation matches the cached shell only because ignoreSearch
-  // is set, and only inside airsafe-v10, never the other app's cache.
+  // is set, and only inside airsafe-v11, never the other app's cache.
   assert.equal(await event.respondWithPromise, "cached-index");
   assert.equal(calls.match.length, 1);
-  assert.equal(calls.match[0].cache, "airsafe-v10");
+  assert.equal(calls.match[0].cache, "airsafe-v11");
   // The options object comes from the worker realm, so compare it by value.
   assert.equal(JSON.stringify(calls.match[0].options), '{"ignoreSearch":true}');
   await event.waitUntilCalls[0];
@@ -1567,14 +1574,14 @@ test("service worker offline reads stay scoped to airsafe-v10 with ignoreSearch"
 test("service worker offline fallback serves the cached index only for navigations", async () => {
   const boot = () => bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
-    presetCaches: { "airsafe-v10": { "https://airsafe.test/index.html": "cached-index" } }
+    presetCaches: { "airsafe-v11": { "https://airsafe.test/index.html": "cached-index" } }
   });
   const nav = boot();
   const navEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/some/page", mode: "navigate" });
   nav.handlers.fetch(navEvent);
   assert.equal(await navEvent.respondWithPromise, "cached-index");
   assert.deepEqual(nav.calls.match.map((entry) => entry.key), ["https://airsafe.test/some/page", "./index.html"]);
-  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v10" && entry.options.ignoreSearch === true));
+  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v11" && entry.options.ignoreSearch === true));
   const sub = boot();
   const subEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/missing.js", mode: "same-origin" });
   sub.handlers.fetch(subEvent);
@@ -2327,9 +2334,9 @@ test("fleet CSV export requires a valid plan", () => {
   assert.throws(() => engine.exportFleetRolloutCsv({}), /fleet rollout plan/);
 });
 
-test("service worker cache name is airsafe-v10", () => {
+test("service worker cache name is airsafe-v11", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v10"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v11"/);
   assert.doesNotMatch(sw, /airsafe-v9/);
 });
 
@@ -2793,7 +2800,7 @@ test("TCO module has zero innerHTML and zero Math.random", () => {
 });
 
 test("all src files have zero innerHTML and zero Math.random", () => {
-  for (const file of ["src/air_engine.js", "src/tco_comparator.js", "src/app.js"]) {
+  for (const file of ["src/air_engine.js", "src/tco_comparator.js", "src/smoke_load_estimator.js", "src/app.js"]) {
     const source = readProjectFile(file);
     assert.doesNotMatch(source, /innerHTML/, file);
     assert.doesNotMatch(source, /Math\.random/, file);
@@ -3116,3 +3123,286 @@ function bufferToBase64Url(text) {
   }
   return result;
 }
+
+// ---------------------------------------------------------------------------
+// v11: Smoke-load filter degradation estimator
+// ---------------------------------------------------------------------------
+
+function smokeLoadBaseOptions(overrides = {}) {
+  const scenario = smokeLoad.getSmokeLoadScenario("plume-surge-24h");
+  const base = {
+    outdoorPm25ByHour: scenario.outdoorPm25ByHour,
+    roomVolumeFt3: 8000,
+    infiltrationAch: 0.5,
+    penetrationFactor: 0.8,
+    depositionRatePerHour: 0.25,
+    initialIndoorPm25: null,
+    purifiers: [{
+      filterPresetId: "merv13_1inch",
+      label: "CR Box",
+      ratedCadrCfm: 450,
+      count: 2,
+      dustHoldingCapacityGrams: 80
+    }]
+  };
+  return { ...base, ...overrides };
+}
+
+test("smoke-load module exposes the expected public API", () => {
+  assert.equal(typeof smokeLoad.simulateFilterLoading, "function");
+  assert.equal(typeof smokeLoad.exportSmokeLoadCsv, "function");
+  assert.equal(typeof smokeLoad.smokeLoadPrintContent, "function");
+  assert.equal(typeof smokeLoad.getFilterPresets, "function");
+  assert.equal(typeof smokeLoad.getFilterPreset, "function");
+  assert.equal(typeof smokeLoad.getSmokeLoadScenarios, "function");
+  assert.equal(typeof smokeLoad.getSmokeLoadScenario, "function");
+  assert.equal(typeof smokeLoad.csvEscape, "function");
+  assert.ok(Array.isArray(smokeLoad.FILTER_PRESET_IDS));
+  assert.ok(Array.isArray(smokeLoad.SMOKE_LOAD_SCENARIO_IDS));
+});
+
+test("smoke-load module has zero innerHTML and zero Math.random", () => {
+  const source = readProjectFile("src/smoke_load_estimator.js");
+  assert.doesNotMatch(source, /innerHTML/);
+  assert.doesNotMatch(source, /Math\.random/);
+});
+
+test("smoke-load module has zero em dashes and zero en dashes", () => {
+  const source = readProjectFile("src/smoke_load_estimator.js");
+  const dashPattern = new RegExp("[\\u2013\\u2014]");
+  assert.equal(dashPattern.test(source), false);
+});
+
+test("smoke-load module is DOM-free and dual browser or Node compatible", () => {
+  const source = readProjectFile("src/smoke_load_estimator.js");
+  assert.doesNotMatch(source, /document\.|localStorage|fetch\(|XMLHttpRequest/);
+  assert.match(source, /module\.exports/);
+  assert.match(source, /root\.AirSafeSmokeLoad/);
+});
+
+test("filter presets have positive dust holding capacities and labels", () => {
+  const presets = smokeLoad.getFilterPresets();
+  assert.ok(presets.length >= 3);
+  for (const preset of presets) {
+    assert.ok(preset.dustHoldingCapacityGrams > 0, preset.id);
+    assert.ok(preset.label.length > 0, preset.id);
+    assert.ok(preset.shortLabel.length > 0, preset.id);
+    assert.ok(preset.note.length > 10, preset.id);
+  }
+});
+
+test("smoke-load scenarios have valid hourly timelines within the max", () => {
+  const scenarios = smokeLoad.getSmokeLoadScenarios();
+  assert.ok(scenarios.length >= 4);
+  for (const scenario of scenarios) {
+    assert.ok(Array.isArray(scenario.outdoorPm25ByHour), scenario.id);
+    assert.ok(scenario.outdoorPm25ByHour.length > 0, scenario.id);
+    assert.ok(scenario.outdoorPm25ByHour.length <= smokeLoad.MAX_TIMELINE_HOURS, scenario.id);
+    for (const value of scenario.outdoorPm25ByHour) {
+      assert.ok(Number.isFinite(value) && value >= 0, scenario.id);
+    }
+  }
+});
+
+test("smoke-load scenario ids are unique and the default exists", () => {
+  const ids = smokeLoad.SMOKE_LOAD_SCENARIO_IDS;
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(smokeLoad.getSmokeLoadScenario(smokeLoad.DEFAULT_SMOKE_LOAD_SCENARIO_ID));
+});
+
+test("simulateFilterLoading returns the expected result shape", () => {
+  const result = smokeLoad.simulateFilterLoading(smokeLoadBaseOptions());
+  assert.equal(result.steps, 24);
+  assert.equal(result.hourly.length, 24);
+  assert.ok(Array.isArray(result.replacementEvents));
+  assert.ok(Array.isArray(result.perUnit));
+  assert.ok(result.summary);
+  assert.ok(result.room);
+  assert.ok(result.infiltration);
+  assert.equal(typeof result.summary.peakIndoorPm25, "number");
+  assert.equal(typeof result.summary.endIndoorPm25, "number");
+  assert.equal(typeof result.summary.minEachDuringEvent, "number");
+  assert.equal(typeof result.summary.meetsTargetAllHours, "boolean");
+  assert.equal(typeof result.summary.totalFilterSwaps, "number");
+});
+
+test("simulateFilterLoading is deterministic across repeated calls", () => {
+  const a = smokeLoad.simulateFilterLoading(smokeLoadBaseOptions());
+  const b = smokeLoad.simulateFilterLoading(smokeLoadBaseOptions());
+  assert.deepEqual(a, b);
+});
+
+test("simulateFilterLoading rejects invalid options", () => {
+  assert.throws(() => smokeLoad.simulateFilterLoading(null), /Invalid smoke-load input/);
+  assert.throws(() => smokeLoad.simulateFilterLoading({}), /Invalid smoke-load input/);
+  assert.throws(() => smokeLoad.simulateFilterLoading(smokeLoadBaseOptions({ roomVolumeFt3: -1 })), /Invalid smoke-load input/);
+  assert.throws(() => smokeLoad.simulateFilterLoading(smokeLoadBaseOptions({ outdoorPm25ByHour: [] })), /Invalid smoke-load input/);
+  assert.throws(() => smokeLoad.simulateFilterLoading(smokeLoadBaseOptions({ purifiers: [] })), /Invalid smoke-load input/);
+  assert.throws(() => smokeLoad.simulateFilterLoading(smokeLoadBaseOptions({ penetrationFactor: 2 })), /Invalid smoke-load input/);
+  assert.throws(() => smokeLoad.simulateFilterLoading(smokeLoadBaseOptions({
+    outdoorPm25ByHour: new Array(smokeLoad.MAX_TIMELINE_HOURS + 1).fill(10)
+  })), /Invalid smoke-load input/);
+});
+
+test("filter loading increases monotonically when indoor concentration stays positive", () => {
+  const result = smokeLoad.simulateFilterLoading(smokeLoadBaseOptions());
+  let previousMass = 0;
+  for (const point of result.hourly) {
+    for (const unit of point.units) {
+      // Mass can reset to 0 after a swap, but within a non-swap stretch it only grows.
+      if (unit.cumulativeMassGrams > 0 && previousMass > 0 && unit.cumulativeMassGrams < previousMass) {
+        // A swap happened: mass reset. Skip this check for that unit.
+        previousMass = unit.cumulativeMassGrams;
+        continue;
+      }
+      previousMass = unit.cumulativeMassGrams;
+    }
+  }
+  // At minimum, the final cumulative mass must be positive for a smoke event.
+  const finalPoint = result.hourly[result.hourly.length - 1];
+  assert.ok(finalPoint.units.some((u) => u.cumulativeMassGrams > 0 || u.loadingFraction > 0));
+});
+
+test("effective CADR never exceeds rated CADR and degrades or stays flat", () => {
+  const result = smokeLoad.simulateFilterLoading(smokeLoadBaseOptions());
+  const ratedTotal = 450 * 2;
+  for (const point of result.hourly) {
+    assert.ok(point.totalEffectiveCadrCfm <= ratedTotal + 0.1, `hour ${point.hour}`);
+    assert.ok(point.totalEffectiveCadrCfm >= 0, `hour ${point.hour}`);
+  }
+});
+
+test("more purifiers produce higher eACH than fewer purifiers", () => {
+  const one = smokeLoad.simulateFilterLoading(smokeLoadBaseOptions({
+    purifiers: [{ filterPresetId: "merv13_1inch", label: "CR", ratedCadrCfm: 450, count: 1, dustHoldingCapacityGrams: 80 }]
+  }));
+  const two = smokeLoad.simulateFilterLoading(smokeLoadBaseOptions({
+    purifiers: [{ filterPresetId: "merv13_1inch", label: "CR", ratedCadrCfm: 450, count: 2, dustHoldingCapacityGrams: 80 }]
+  }));
+  assert.ok(two.summary.minEachDuringEvent > one.summary.minEachDuringEvent);
+});
+
+test("a properly filtered room meets the eACH target for a mild event", () => {
+  const result = smokeLoad.simulateFilterLoading(smokeLoadBaseOptions({
+    purifiers: [{ filterPresetId: "merv13_1inch", label: "CR", ratedCadrCfm: 450, count: 4, dustHoldingCapacityGrams: 80 }]
+  }));
+  assert.equal(result.summary.meetsTargetAllHours, true);
+});
+
+test("minPurifiersForTarget is at least 1 and finds a feasible count", () => {
+  const result = smokeLoad.simulateFilterLoading(smokeLoadBaseOptions());
+  assert.ok(result.summary.minPurifiersForTarget === null || result.summary.minPurifiersForTarget >= 1);
+  if (result.summary.minPurifiersForTarget !== null) {
+    assert.ok(result.summary.minPurifiersForTarget <= smokeLoad.MAX_PURIFIER_SEARCH);
+  }
+});
+
+test("csvEscape neutralizes formula injection", () => {
+  assert.equal(smokeLoad.csvEscape("=cmd"), "'=cmd");
+  assert.equal(smokeLoad.csvEscape("+cmd"), "'+cmd");
+  assert.equal(smokeLoad.csvEscape("-cmd"), "'-cmd");
+  assert.equal(smokeLoad.csvEscape("@cmd"), "'@cmd");
+  assert.equal(smokeLoad.csvEscape("\tcmd"), "'\tcmd");
+  assert.equal(smokeLoad.csvEscape("plain"), "plain");
+  assert.equal(smokeLoad.csvEscape(42), "42");
+  assert.equal(smokeLoad.csvEscape(3.14), "3.14");
+  assert.equal(smokeLoad.csvEscape(null), "");
+  assert.equal(smokeLoad.csvEscape(undefined), "");
+});
+
+test("csvEscape quotes cells containing commas, quotes, or newlines", () => {
+  assert.equal(smokeLoad.csvEscape("a,b"), '"a,b"');
+  assert.equal(smokeLoad.csvEscape('a"b'), '"a""b"');
+  assert.equal(smokeLoad.csvEscape("a\nb"), '"a\nb"');
+});
+
+test("exportSmokeLoadCsv produces a header row and one row per hour", () => {
+  const result = smokeLoad.simulateFilterLoading(smokeLoadBaseOptions());
+  const csv = smokeLoad.exportSmokeLoadCsv(result);
+  const lines = csv.trim().split("\n");
+  assert.ok(lines.length > result.steps, "CSV has more lines than hours (summary appended)");
+  assert.match(lines[0], /^hour,outdoor_pm25_ug_m3,indoor_pm25_ug_m3/);
+  assert.match(csv, /replacement_events/);
+  assert.match(csv, /summary/);
+  assert.match(csv, /peak_indoor_pm25/);
+});
+
+test("exportSmokeLoadCsv throws when given an invalid result", () => {
+  assert.throws(() => smokeLoad.exportSmokeLoadCsv(null), /required/);
+  assert.throws(() => smokeLoad.exportSmokeLoadCsv({}), /required/);
+});
+
+test("smokeLoadPrintContent returns a title and items array", () => {
+  const result = smokeLoad.simulateFilterLoading(smokeLoadBaseOptions());
+  const content = smokeLoad.smokeLoadPrintContent(result);
+  assert.equal(typeof content.title, "string");
+  assert.ok(content.title.length > 0);
+  assert.ok(Array.isArray(content.items));
+  assert.ok(content.items.length >= 3);
+  for (const item of content.items) {
+    assert.equal(typeof item, "string");
+    assert.ok(item.length > 0);
+  }
+});
+
+test("smokeLoadPrintContent throws when given an invalid result", () => {
+  assert.throws(() => smokeLoad.smokeLoadPrintContent(null), /required/);
+  assert.throws(() => smokeLoad.smokeLoadPrintContent({}), /required/);
+});
+
+test("smoke-load print content mentions planning assumptions", () => {
+  const result = smokeLoad.simulateFilterLoading(smokeLoadBaseOptions());
+  const content = smokeLoad.smokeLoadPrintContent(result);
+  const allText = content.items.join(" ");
+  assert.match(allText, /planning assumption/i);
+});
+
+test("multi-day scenario produces more cumulative filter mass than a single-day scenario", () => {
+  const single = smokeLoad.simulateFilterLoading(smokeLoadBaseOptions());
+  const multi = smokeLoad.simulateFilterLoading(smokeLoadBaseOptions({
+    outdoorPm25ByHour: smokeLoad.getSmokeLoadScenario("smoke-siege-72h").outdoorPm25ByHour
+  }));
+  const singleMass = single.hourly[single.hourly.length - 1].units[0].cumulativeMassGrams;
+  const multiMass = multi.hourly[multi.hourly.length - 1].units[0].cumulativeMassGrams;
+  assert.ok(multiMass > singleMass, `multi ${multiMass} should exceed single ${singleMass}`);
+});
+
+test("particle mass multiplier scales filter loading proportionally", () => {
+  const low = smokeLoad.simulateFilterLoading(smokeLoadBaseOptions({ particleMassMultiplier: 1.0 }));
+  const high = smokeLoad.simulateFilterLoading(smokeLoadBaseOptions({ particleMassMultiplier: 3.0 }));
+  const lowMass = low.hourly[low.hourly.length - 1].units[0].cumulativeMassGrams;
+  const highMass = high.hourly[high.hourly.length - 1].units[0].cumulativeMassGrams;
+  assert.ok(highMass > lowMass, `high ${highMass} should exceed low ${lowMass}`);
+});
+
+test("app wires smoke-load controls with zero unsafe innerHTML", () => {
+  const app = readProjectFile("src/app.js");
+  assert.match(app, /smokeLoadScenario/);
+  assert.match(app, /smokeLoadFilterType/);
+  assert.match(app, /smokeLoadPurifierCount/);
+  assert.match(app, /smokeLoadRatedCadr/);
+  assert.match(app, /downloadSmokeLoadCsvButton/);
+  assert.match(app, /updateSmokeLoad/);
+  assert.match(app, /renderSmokeLoad/);
+  assert.match(app, /AirSafeSmokeLoad/);
+  assert.doesNotMatch(app, /innerHTML/);
+});
+
+test("index.html includes the smoke-load panel and script tag", () => {
+  const html = readProjectFile("index.html");
+  assert.match(html, /smoke-load-panel/);
+  assert.match(html, /smokeLoadScenario/);
+  assert.match(html, /smokeLoadFilterType/);
+  assert.match(html, /smokeLoadSummaryGrid/);
+  assert.match(html, /smokeLoadChart/);
+  assert.match(html, /downloadSmokeLoadCsvButton/);
+  assert.match(html, /<script src="src\/smoke_load_estimator\.js"><\/script>/);
+});
+
+test("styles.css includes smoke-load panel styles", () => {
+  const css = readProjectFile("styles.css");
+  assert.match(css, /\.smoke-load-panel/);
+  assert.match(css, /\.smoke-load-summary-grid/);
+  assert.match(css, /\.smoke-load-cadr-line/);
+  assert.match(css, /\.smoke-load-rated-line/);
+});

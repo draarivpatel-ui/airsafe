@@ -1,7 +1,7 @@
 "use strict";
 
 const CACHE_PREFIX = "airsafe-";
-const CACHE_NAME = "airsafe-v10";
+const CACHE_NAME = "airsafe-v11";
 const ASSETS = [
   "./index.html",
   "./styles.css",
@@ -9,6 +9,7 @@ const ASSETS = [
   "./icon.svg",
   "./src/air_engine.js",
   "./src/tco_comparator.js",
+  "./src/smoke_load_estimator.js",
   "./src/app.js"
 ];
 

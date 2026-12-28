@@ -3,6 +3,7 @@
 
   const engine = window.AirSafeEngine;
   const tco = window.AirSafeTCO;
+  const smokeLoad = window.AirSafeSmokeLoad;
   const SVG_NS = "http://www.w3.org/2000/svg";
   const STORAGE_KEY = "airsafe-state-v2";
   const OLD_STORAGE_KEY = "airsafe-state-v1";
@@ -113,7 +114,16 @@
     tcoCadrChart: document.getElementById("tcoCadrChart"),
     tcoNoiseDisclosure: document.getElementById("tcoNoiseDisclosure"),
     tcoNote: document.getElementById("tcoNote"),
-    downloadTcoCsvButton: document.getElementById("downloadTcoCsvButton")
+    downloadTcoCsvButton: document.getElementById("downloadTcoCsvButton"),
+    smokeLoadScenario: document.getElementById("smokeLoadScenario"),
+    smokeLoadFilterType: document.getElementById("smokeLoadFilterType"),
+    smokeLoadPurifierCount: document.getElementById("smokeLoadPurifierCount"),
+    smokeLoadRatedCadr: document.getElementById("smokeLoadRatedCadr"),
+    smokeLoadNote: document.getElementById("smokeLoadNote"),
+    smokeLoadSummaryGrid: document.getElementById("smokeLoadSummaryGrid"),
+    smokeLoadChart: document.getElementById("smokeLoadChart"),
+    smokeLoadReplacements: document.getElementById("smokeLoadReplacements"),
+    downloadSmokeLoadCsvButton: document.getElementById("downloadSmokeLoadCsvButton")
   };
 
   let state = {
@@ -133,6 +143,9 @@
   let smokeEventScrubberHour = 0;
   let currentTcoComparison = null;
   let activeTcoScenarioId = tco.DEFAULT_SCENARIO_ID;
+  let currentSmokeLoadResult = null;
+  let activeSmokeLoadScenarioId = smokeLoad.DEFAULT_SMOKE_LOAD_SCENARIO_ID;
+  let activeSmokeLoadFilterId = smokeLoad.DEFAULT_FILTER_PRESET_ID;
 
   function clone(value) {
     return JSON.parse(JSON.stringify(value));
@@ -910,6 +923,15 @@
       }
     } catch (error) {
       // The core brief still prints even if the TCO summary cannot be computed.
+    }
+    // v11: append the smoke event filter-loading and replacement summary.
+    try {
+      if (currentSmokeLoadResult) {
+        const smokeLoadContent = smokeLoad.smokeLoadPrintContent(currentSmokeLoadResult);
+        appendPrintSection(smokeLoadContent.title, smokeLoadContent.items);
+      }
+    } catch (error) {
+      // The core brief still prints even if the smoke-load summary cannot be computed.
     }
   }
 
@@ -1760,6 +1782,228 @@
     renderTco();
   }
 
+  function renderSmokeLoadScenarioOptions() {
+    clearNode(elements.smokeLoadScenario);
+    for (const scenario of smokeLoad.getSmokeLoadScenarios()) {
+      const option = makeElement("option", null, `${scenario.label} (${scenario.outdoorPm25ByHour.length}h)`);
+      option.value = scenario.id;
+      elements.smokeLoadScenario.appendChild(option);
+    }
+    elements.smokeLoadScenario.value = activeSmokeLoadScenarioId;
+  }
+
+  function renderSmokeLoadFilterOptions() {
+    clearNode(elements.smokeLoadFilterType);
+    for (const preset of smokeLoad.getFilterPresets()) {
+      const option = makeElement("option", null, preset.label);
+      option.value = preset.id;
+      elements.smokeLoadFilterType.appendChild(option);
+    }
+    elements.smokeLoadFilterType.value = activeSmokeLoadFilterId;
+  }
+
+  function renderSmokeLoadSummary(result) {
+    clearNode(elements.smokeLoadSummaryGrid);
+    const s = result.summary;
+    const cards = [
+      {
+        label: "Peak indoor PM2.5",
+        value: formatNumber(s.peakIndoorPm25, 1) + " µg/m³",
+        sub: `at hour ${s.peakHour}`
+      },
+      {
+        label: "Lowest eACH during event",
+        value: formatNumber(s.minEachDuringEvent, 2),
+        sub: `at hour ${s.minEachHour}, target ${result.targetEach}`
+      },
+      {
+        label: "End-of-event CADR",
+        value: formatNumber(s.endEffectiveCadrCfm, 0) + " CFM",
+        sub: `${formatNumber(s.endEach, 2)} eACH remaining`
+      },
+      {
+        label: "Filter swaps needed",
+        value: String(s.totalFilterSwaps),
+        sub: s.totalFilterSwaps === 0 ? "none within this event" : `across ${s.unitsRequiringSwap} unit${s.unitsRequiringSwap === 1 ? "" : "s"}`
+      },
+      {
+        label: "Meets target all hours",
+        value: s.meetsTargetAllHours ? "Yes" : "No",
+        sub: s.meetsTargetAllHours ? `stays at or above ${result.targetEach} eACH` : `drops below ${result.targetEach} eACH`
+      },
+      {
+        label: "Min purifiers for target",
+        value: s.minPurifiersForTarget === null ? ">60" : String(s.minPurifiersForTarget),
+        sub: "with degradation and swaps"
+      }
+    ];
+    for (const card of cards) {
+      const el = makeElement("article", "smoke-load-summary-card");
+      el.appendChild(makeElement("span", "smoke-load-card-label", card.label));
+      el.appendChild(makeElement("strong", "smoke-load-card-value", card.value));
+      el.appendChild(makeElement("small", "smoke-load-card-sub", card.sub));
+      elements.smokeLoadSummaryGrid.appendChild(el);
+    }
+  }
+
+  function renderSmokeLoadChart(result) {
+    clearNode(elements.smokeLoadChart);
+    const svg = svgElement("svg", {
+      role: "img",
+      "aria-labelledby": "smokeLoadChartTitle smokeLoadChartDesc",
+      preserveAspectRatio: "xMidYMid meet"
+    });
+    elements.smokeLoadChart.appendChild(svg);
+    const { width, fitted, fontSize } = chartLayout(svg, 680);
+    const height = fitted ? 220 : 260;
+    const margin = fitted ? { top: 14, right: 20, bottom: 42, left: 78 } : { top: 22, right: 26, bottom: 42, left: 88 };
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    const plotWidth = width - margin.left - margin.right;
+    const plotHeight = height - margin.top - margin.bottom;
+
+    const steps = result.steps;
+    const ratedCadr = result.hourly.length > 0 && result.hourly[0].units.length > 0
+      ? result.hourly[0].units.reduce((sum, u) => sum + u.effectiveCadrCfm, 0)
+      : 0;
+    // Use the maximum CADR seen (start of event, before degradation) as the reference line.
+    let maxCadr = 0;
+    for (const point of result.hourly) {
+      if (point.totalEffectiveCadrCfm > maxCadr) {
+        maxCadr = point.totalEffectiveCadrCfm;
+      }
+    }
+    const yMax = maxCadr * 1.08;
+    const xScale = (hour) => margin.left + chartScale(hour, 0, steps, 0, plotWidth);
+    const yScale = (value) => margin.top + plotHeight - chartScale(value, 0, yMax, 0, plotHeight);
+
+    const descParts = result.hourly
+      .filter((_, i) => i % Math.max(1, Math.floor(steps / 6)) === 0)
+      .map((p) => `hour ${p.hour}: ${formatNumber(p.totalEffectiveCadrCfm, 0)} CFM`);
+    svg.appendChild(svgElement("title", { id: "smokeLoadChartTitle" }, "Effective CADR degradation over the smoke event"));
+    svg.appendChild(svgElement("desc", { id: "smokeLoadChartDesc" }, `Delivered CADR falls as filters load with captured smoke particles. ${descParts.join(". ")}.`));
+
+    const yTicks = 4;
+    for (let i = 0; i <= yTicks; i += 1) {
+      const value = (yMax / yTicks) * i;
+      const y = yScale(value);
+      svg.appendChild(svgElement("line", { x1: margin.left, x2: width - margin.right, y1: y, y2: y, "class": "grid-line" }));
+      svg.appendChild(svgElement("text", { x: margin.left - 8, y: y + Math.round(fontSize * 0.33), "text-anchor": "end", "class": "axis-text" }, `${formatNumber(value, 0)}`));
+    }
+    const xTickCount = Math.min(steps, 8);
+    for (let i = 0; i <= xTickCount; i += 1) {
+      const hour = Math.round((steps / xTickCount) * i);
+      const x = xScale(hour);
+      svg.appendChild(svgElement("text", { x, y: height - 16, "text-anchor": "middle", "class": "axis-text" }, `h${hour}`));
+    }
+    svg.appendChild(svgElement("text", { x: margin.left, y: 14, "class": "chart-title-text" }, "Effective CADR, CFM"));
+
+    // Rated CADR reference line (flat, dashed).
+    svg.appendChild(svgElement("line", {
+      x1: margin.left, x2: width - margin.right,
+      y1: yScale(maxCadr), y2: yScale(maxCadr),
+      "class": "smoke-load-rated-line"
+    }));
+    svg.appendChild(svgElement("text", {
+      x: width - margin.right - 4, y: yScale(maxCadr) - 6,
+      "text-anchor": "end", "class": "smoke-load-rated-label"
+    }, `rated ${formatNumber(maxCadr, 0)} CFM`));
+
+    // Effective CADR degradation curve.
+    const path = result.hourly.map((point, index) =>
+      `${index === 0 ? "M" : "L"}${roundTo(xScale(point.hour), 2)},${roundTo(yScale(point.totalEffectiveCadrCfm), 2)}`
+    ).join(" ");
+    svg.appendChild(svgElement("path", { d: path, "class": "smoke-load-cadr-line" }));
+
+    // Mark replacement events on the chart.
+    for (const ev of result.replacementEvents) {
+      const x = xScale(ev.hour);
+      svg.appendChild(svgElement("circle", { cx: x, cy: margin.top + 8, r: 4, "class": "smoke-load-swap-dot" }));
+      svg.appendChild(svgElement("line", { x1: x, x2: x, y1: margin.top, y2: height - margin.bottom, "class": "smoke-load-swap-line" }));
+    }
+  }
+
+  function renderSmokeLoadReplacements(result) {
+    clearNode(elements.smokeLoadReplacements);
+    if (result.replacementEvents.length === 0) {
+      const note = makeElement("div", "smoke-load-no-swaps");
+      note.appendChild(makeElement("strong", null, "No filter swaps needed. "));
+      note.appendChild(makeElement("span", null, "No filter reaches its replacement threshold during this event. CADR degrades but stays above the swap threshold."));
+      elements.smokeLoadReplacements.appendChild(note);
+      return;
+    }
+    const list = makeElement("div", "smoke-load-swap-list");
+    list.appendChild(makeElement("strong", null, "Filter replacement schedule. "));
+    const byHour = {};
+    for (const ev of result.replacementEvents) {
+      if (!byHour[ev.hour]) {
+        byHour[ev.hour] = [];
+      }
+      byHour[ev.hour].push(ev);
+    }
+    for (const hour of Object.keys(byHour).map(Number).sort((a, b) => a - b)) {
+      const row = makeElement("div", "smoke-load-swap-row");
+      row.appendChild(makeElement("span", "smoke-load-swap-hour", `Hour ${hour}`));
+      const units = byHour[hour].map((ev) => ev.unitLabel).join(", ");
+      row.appendChild(makeElement("span", "smoke-load-swap-units", `Swap: ${units}`));
+      list.appendChild(row);
+    }
+    elements.smokeLoadReplacements.appendChild(list);
+    const footnote = makeElement("p", "smoke-load-footnote", "Dust holding capacities and the linear CADR degradation curve are planning assumptions, not lab measurements. Real filter life varies with particle size, humidity, and fan curve.");
+    elements.smokeLoadReplacements.appendChild(footnote);
+  }
+
+  function renderSmokeLoad() {
+    if (!currentSmokeLoadResult) {
+      clearNode(elements.smokeLoadSummaryGrid);
+      clearNode(elements.smokeLoadChart);
+      clearNode(elements.smokeLoadReplacements);
+      elements.smokeLoadNote.textContent = "waiting for valid input";
+      return;
+    }
+    const scenario = smokeLoad.getSmokeLoadScenario(activeSmokeLoadScenarioId);
+    elements.smokeLoadNote.textContent = scenario ? scenario.label : "custom";
+    renderSmokeLoadSummary(currentSmokeLoadResult);
+    renderSmokeLoadChart(currentSmokeLoadResult);
+    renderSmokeLoadReplacements(currentSmokeLoadResult);
+  }
+
+  function updateSmokeLoad() {
+    try {
+      const scenario = smokeLoad.getSmokeLoadScenario(activeSmokeLoadScenarioId)
+        || smokeLoad.getSmokeLoadScenario(smokeLoad.DEFAULT_SMOKE_LOAD_SCENARIO_ID);
+      const filterPreset = smokeLoad.getFilterPreset(activeSmokeLoadFilterId)
+        || smokeLoad.getFilterPreset(smokeLoad.DEFAULT_FILTER_PRESET_ID);
+      if (!scenario || !filterPreset || !currentResult) {
+        currentSmokeLoadResult = null;
+        renderSmokeLoad();
+        return;
+      }
+      // Pull room parameters from the active planner result.
+      const room = currentResult.room;
+      const infiltration = currentResult.infiltration;
+      const count = Math.max(1, Math.min(20, Math.round(asInputNumber(elements.smokeLoadPurifierCount.value) || 2)));
+      const ratedCadr = Math.max(50, Math.min(1000, asInputNumber(elements.smokeLoadRatedCadr.value) || 450));
+      currentSmokeLoadResult = smokeLoad.simulateFilterLoading({
+        outdoorPm25ByHour: scenario.outdoorPm25ByHour,
+        roomVolumeFt3: room.volumeFt3,
+        infiltrationAch: infiltration.ach,
+        penetrationFactor: infiltration.penetrationFactor,
+        depositionRatePerHour: infiltration.depositionRatePerHour,
+        initialIndoorPm25: null,
+        purifiers: [{
+          filterPresetId: filterPreset.id,
+          label: filterPreset.shortLabel,
+          ratedCadrCfm: ratedCadr,
+          count,
+          dustHoldingCapacityGrams: filterPreset.dustHoldingCapacityGrams
+        }]
+      });
+    } catch (error) {
+      currentSmokeLoadResult = null;
+    }
+    renderSmokeLoad();
+  }
+
   function renderMasks(result) {
     clearNode(elements.maskGrid);
     const indoorPm25 = result.end.filteredPm25;
@@ -1919,6 +2163,7 @@
       });
       updateSmokeEvent();
       updateTco();
+      updateSmokeLoad();
       renderAll();
       if (!state.activeScenario) {
         setMessage("Custom plan autosaved locally.", "success");
@@ -2156,6 +2401,37 @@
     });
   }
 
+  function bindSmokeLoadControls() {
+    elements.smokeLoadScenario.addEventListener("change", () => {
+      activeSmokeLoadScenarioId = elements.smokeLoadScenario.value;
+      updateSmokeLoad();
+    });
+    elements.smokeLoadFilterType.addEventListener("change", () => {
+      activeSmokeLoadFilterId = elements.smokeLoadFilterType.value;
+      const preset = smokeLoad.getFilterPreset(activeSmokeLoadFilterId);
+      if (preset) {
+        // Update the rated CADR input to a sensible default for this filter class.
+        const defaultCadr = preset.id === "hepa_h13" ? 240 : preset.id === "merv13_4inch" ? 200 : 450;
+        elements.smokeLoadRatedCadr.value = String(defaultCadr);
+      }
+      updateSmokeLoad();
+    });
+    elements.smokeLoadPurifierCount.addEventListener("input", () => {
+      updateSmokeLoad();
+    });
+    elements.smokeLoadRatedCadr.addEventListener("input", () => {
+      updateSmokeLoad();
+    });
+    elements.downloadSmokeLoadCsvButton.addEventListener("click", () => {
+      if (!currentSmokeLoadResult) {
+        setMessage("Fix the input problem before exporting.", "error");
+        return;
+      }
+      downloadBlob("airsafe-smoke-load-timeline.csv", "text/csv;charset=utf-8", smokeLoad.exportSmokeLoadCsv(currentSmokeLoadResult));
+      setMessage("Filter-loading timeline CSV downloaded.", "success");
+    });
+  }
+
   function bindThemeAndPrint() {
     elements.themeToggle.addEventListener("click", () => {
       const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
@@ -2230,12 +2506,15 @@
     renderScenarioButtons();
     renderSmokeEventPresetButtons();
     renderTcoScenarioButtons();
+    renderSmokeLoadScenarioOptions();
+    renderSmokeLoadFilterOptions();
     renderChecklist();
     bindSimpleControls();
     bindFleetControls();
     bindScenarioControls();
     bindSmokeEventControls();
     bindTcoControls();
+    bindSmokeLoadControls();
     bindExportControls();
     bindThemeAndPrint();
     bindResize();

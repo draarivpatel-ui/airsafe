@@ -280,6 +280,28 @@
           </div>
         </section>
 
+        <section class="panel smoke-load-panel" aria-labelledby="smoke-load-heading">
+          <div class="panel-heading">
+            <h2 id="smoke-load-heading">Smoke Event Filter-Loading and Replacement Estimator</h2>
+            <span class="chart-note" id="smokeLoadNote">-</span>
+          </div>
+          <p class="control-note">Models how fast filters load with captured smoke particles during a multi-day event, how delivered CADR degrades as filters load, and exactly when to swap each filter. Uses this room's volume, leakage, and penetration from the planner above.</p>
+          <div class="smoke-load-controls">
+            <div class="field-grid two-columns">
+              <label class="field" for="smokeLoadScenario"><span>Smoke event timeline</span><select id="smokeLoadScenario"></select></label>
+              <label class="field" for="smokeLoadFilterType"><span>Filter type</span><select id="smokeLoadFilterType"></select></label>
+              <label class="field" for="smokeLoadPurifierCount"><span>Purifier count</span><input id="smokeLoadPurifierCount" type="number" inputmode="numeric" min="1" max="20" step="1" value="2"></label>
+              <label class="field" for="smokeLoadRatedCadr"><span>Rated CADR per unit, CFM</span><input id="smokeLoadRatedCadr" type="number" inputmode="decimal" min="50" max="1000" step="10" value="450"></label>
+            </div>
+          </div>
+          <div class="smoke-load-summary-grid" id="smokeLoadSummaryGrid"></div>
+          <div class="chart-wrap slim-chart" id="smokeLoadChart"></div>
+          <div class="smoke-load-replacements" id="smokeLoadReplacements"></div>
+          <div class="smoke-load-actions">
+            <button class="button button-secondary" type="button" id="downloadSmokeLoadCsvButton">CSV filter-loading timeline</button>
+          </div>
+        </section>
+
         <section class="panel masks-panel" aria-labelledby="masks-heading">
           <div class="panel-heading">
             <h2 id="masks-heading">Mask protection estimator</h2>
@@ -316,6 +338,7 @@
 
   <script src="src/air_engine.js"></script>
   <script src="src/tco_comparator.js"></script>
+  <script src="src/smoke_load_estimator.js"></script>
   <script src="src/app.js"></script>
 </body>
 </html>
