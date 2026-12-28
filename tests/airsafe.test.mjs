@@ -146,7 +146,7 @@ test("service worker only clears this app's cache family", () => {
 
 test("service worker uses network-first updates with scoped cache and index fallbacks", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v13"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v14"/);
   assert.match(sw, /fetch\(request\)\.then/);
   assert.match(sw, /request\.mode === "navigate"/);
   assert.match(sw, /cache\.match\(request, \{ ignoreSearch: true \}\)/);
@@ -1505,14 +1505,14 @@ function fetchEvent(request) {
   return event;
 }
 
-test("service worker install pre-caches the shell into airsafe-v13 and skips waiting", async () => {
+test("service worker install pre-caches the shell into airsafe-v14 and skips waiting", async () => {
   const { handlers, calls } = bootServiceWorker();
   const event = { waitUntilCalls: [], waitUntil(promise) { this.waitUntilCalls.push(promise); } };
   handlers.install(event);
   // waitUntil is registered synchronously during dispatch.
   assert.equal(event.waitUntilCalls.length, 1);
   await event.waitUntilCalls[0];
-  assert.deepEqual(calls.open, ["airsafe-v13"]);
+  assert.deepEqual(calls.open, ["airsafe-v14"]);
   assert.equal(calls.addAll.length, 1);
   assert.deepEqual(calls.addAll[0].assets, ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/tco_comparator.js", "./src/smoke_load_estimator.js", "./src/app.js"]);
   assert.equal(calls.skipWaiting, 1);
@@ -1547,14 +1547,14 @@ test("service worker fetch registers waitUntil synchronously and it covers the c
   releasePut();
   await event.waitUntilCalls[0];
   assert.equal(writeFinished, true);
-  assert.deepEqual(calls.put, [{ cache: "airsafe-v13", key: "https://airsafe.test/styles.css" }]);
+  assert.deepEqual(calls.put, [{ cache: "airsafe-v14", key: "https://airsafe.test/styles.css" }]);
 });
 
-test("service worker offline reads stay scoped to airsafe-v13 with ignoreSearch", async () => {
+test("service worker offline reads stay scoped to airsafe-v14 with ignoreSearch", async () => {
   const { handlers, calls } = bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
     presetCaches: {
-      "airsafe-v13": { "https://airsafe.test/index.html": "cached-index" },
+      "airsafe-v14": { "https://airsafe.test/index.html": "cached-index" },
       "other-app-v1": { "https://airsafe.test/index.html": "other-app-index" }
     }
   });
@@ -1562,10 +1562,10 @@ test("service worker offline reads stay scoped to airsafe-v13 with ignoreSearch"
   handlers.fetch(event);
   assert.equal(event.waitUntilCalls.length, 1);
   // The query-string variation matches the cached shell only because ignoreSearch
-  // is set, and only inside airsafe-v13, never the other app's cache.
+  // is set, and only inside airsafe-v14, never the other app's cache.
   assert.equal(await event.respondWithPromise, "cached-index");
   assert.equal(calls.match.length, 1);
-  assert.equal(calls.match[0].cache, "airsafe-v13");
+  assert.equal(calls.match[0].cache, "airsafe-v14");
   // The options object comes from the worker realm, so compare it by value.
   assert.equal(JSON.stringify(calls.match[0].options), '{"ignoreSearch":true}');
   await event.waitUntilCalls[0];
@@ -1574,14 +1574,14 @@ test("service worker offline reads stay scoped to airsafe-v13 with ignoreSearch"
 test("service worker offline fallback serves the cached index only for navigations", async () => {
   const boot = () => bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
-    presetCaches: { "airsafe-v13": { "https://airsafe.test/index.html": "cached-index" } }
+    presetCaches: { "airsafe-v14": { "https://airsafe.test/index.html": "cached-index" } }
   });
   const nav = boot();
   const navEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/some/page", mode: "navigate" });
   nav.handlers.fetch(navEvent);
   assert.equal(await navEvent.respondWithPromise, "cached-index");
   assert.deepEqual(nav.calls.match.map((entry) => entry.key), ["https://airsafe.test/some/page", "./index.html"]);
-  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v13" && entry.options.ignoreSearch === true));
+  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v14" && entry.options.ignoreSearch === true));
   const sub = boot();
   const subEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/missing.js", mode: "same-origin" });
   sub.handlers.fetch(subEvent);
@@ -2386,12 +2386,13 @@ test("fleet CSV export requires a valid plan", () => {
   assert.throws(() => engine.exportFleetRolloutCsv({}), /fleet rollout plan/);
 });
 
-test("service worker cache name is airsafe-v13", () => {
+test("service worker cache name is airsafe-v14", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v13"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v14"/);
   assert.doesNotMatch(sw, /airsafe-v9/);
   assert.doesNotMatch(sw, /airsafe-v11/);
   assert.doesNotMatch(sw, /airsafe-v12/);
+  assert.doesNotMatch(sw, /airsafe-v13/);
 });
 
 test("fleet rollout handles a room with no purifiers by using the box plan", () => {
@@ -3729,4 +3730,79 @@ test("app boots and the shipped controls drive replacement scheduling end to end
   // The filter-state select is populated from the module presets.
   const stateOptions = nodes.smokeLoadFilterState.childNodes.map((option) => option.value);
   assert.deepEqual(stateOptions, ["fresh", "mid_season", "late_season"]);
+});
+
+// ---------------------------------------------------------------------------
+// v14: exact helper wording and the one-click swap preset
+// ---------------------------------------------------------------------------
+
+test("helper text names exact working combinations and drops the misleading or-wording", () => {
+  const app = readProjectFile("src/app.js");
+  const html = readProjectFile("index.html");
+  // The old wording implied one control change alone fires a swap with the
+  // default MERV-13 1 inch filter, which is false (30d+mid and 7d+late both
+  // stay below the 80 percent threshold at the UI default room).
+  for (const source of [app, html]) {
+    assert.doesNotMatch(source, /Choose a longer timeline/);
+    assert.doesNotMatch(source, /mid-season filter to see replacement scheduling fire/);
+  }
+  // The new wording names the verified working pairs exactly.
+  assert.match(app, /no single control change fires a swap: pair the 30-day season with a late-season filter, or the 90-day season with a mid-season filter/);
+  assert.match(html, /no single control change fires a swap: pair the 30-day season with a late-season filter, or the 90-day season with a mid-season filter/);
+  // Both point at the one-click preset.
+  assert.match(app, /preset button above loads a verified swap-triggering combination in one click/);
+  assert.match(html, /one-click swap preset below/);
+});
+
+test("one-click swap preset combo fires at least one replacement at UI defaults", () => {
+  // The exact combination the preset button applies: 30-day season,
+  // default MERV-13 1 inch filter, late-season state, 2 purifiers at 450 CFM.
+  const result = smokeLoad.simulateFilterLoading(uiDefaultSmokeLoadOptions("smoke-season-30d", "merv13_1inch", "late_season"));
+  assert.ok(result.replacementEvents.length >= 1, "preset combo must fire >= 1 replacement event");
+  assert.equal(result.summary.totalFilterSwaps, 2);
+  assert.equal(result.replacementEvents[0].hour, 187);
+  // Honor control: the two single-change combos the old wording implied must
+  // honestly stay at zero swaps with the default filter.
+  const thirtyDayMid = smokeLoad.simulateFilterLoading(uiDefaultSmokeLoadOptions("smoke-season-30d", "merv13_1inch", "mid_season"));
+  assert.equal(thirtyDayMid.summary.totalFilterSwaps, 0);
+  const sevenDayLate = smokeLoad.simulateFilterLoading(uiDefaultSmokeLoadOptions("smoke-wave-7d", "merv13_1inch", "late_season"));
+  assert.equal(sevenDayLate.summary.totalFilterSwaps, 0);
+});
+
+test("one-click swap preset button drives replacement scheduling end to end without touching boot defaults", () => {
+  const { nodes } = bootApp();
+  // Boot defaults are untouched: 72h siege, default CR filter, fresh state.
+  assert.equal(nodes.smokeLoadScenario.value, "smoke-siege-72h");
+  assert.equal(nodes.smokeLoadFilterType.value, "merv13_1inch");
+  assert.equal(nodes.smokeLoadFilterState.value, "fresh");
+  // The shipped HTML declares the number-input defaults a real browser applies
+  // (the fake DOM starts them empty and the app falls back to 2 and 450).
+  const html = readProjectFile("index.html");
+  assert.match(html, /id="smokeLoadPurifierCount"[^>]*value="2"/);
+  assert.match(html, /id="smokeLoadRatedCadr"[^>]*value="450"/);
+  assert.match(nodes.smokeLoadReplacements.textContent, /No filter swaps needed/);
+  // One click on the preset loads the verified swap-triggering combination.
+  nodes.smokeLoadSwapPresetButton.listeners.click();
+  assert.equal(nodes.smokeLoadScenario.value, "smoke-season-30d");
+  assert.equal(nodes.smokeLoadFilterType.value, "merv13_1inch");
+  assert.equal(nodes.smokeLoadFilterState.value, "late_season");
+  assert.equal(nodes.smokeLoadPurifierCount.value, "2");
+  assert.equal(nodes.smokeLoadRatedCadr.value, "450");
+  // The judge sees a real replacement schedule and swap count in one click.
+  assert.match(nodes.smokeLoadReplacements.textContent, /Filter replacement schedule/);
+  assert.match(nodes.smokeLoadReplacements.textContent, /Hour 187/);
+  assert.match(nodes.smokeLoadSummaryGrid.textContent, /Filter swaps needed/);
+  assert.match(nodes.smokeLoadSummaryGrid.textContent, /across 2 units/);
+  // The panel note names the active timeline and filter state.
+  assert.match(nodes.smokeLoadNote.textContent, /30-Day Smoke Season/);
+  assert.match(nodes.smokeLoadNote.textContent, /Late-season/);
+  // The preset also works from a dirty prior state: change everything first.
+  nodes.smokeLoadScenario.value = "smoke-wave-7d";
+  nodes.smokeLoadScenario.listeners.change();
+  nodes.smokeLoadFilterType.value = "hepa_h13";
+  nodes.smokeLoadFilterType.listeners.change();
+  nodes.smokeLoadFilterState.value = "fresh";
+  nodes.smokeLoadFilterState.listeners.change();
+  nodes.smokeLoadSwapPresetButton.listeners.click();
+  assert.match(nodes.smokeLoadReplacements.textContent, /Filter replacement schedule/);
 });

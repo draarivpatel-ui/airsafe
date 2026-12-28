@@ -2367,6 +2367,13 @@ h3 {
   padding: 0.5rem 1rem 1rem;
 }
 
+.smoke-load-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  padding: 0 1rem 0.75rem;
+}
+
 /* Smoke-load chart SVG: theme-aware strokes, never hardcoded white. */
 .smoke-load-cadr-line {
   fill: none;
