@@ -15,7 +15,7 @@
 
 **Tagline:** Zero-backend indoor air quality planner that tells teachers if their classroom is safe, how many Corsi-Rosenthal boxes to build, whether outdoor recess is OK, and when to replace filters during a multi-day smoke event.
 
-**Short Description (280 characters):**
+**Short Description (270 characters):**
 AirSafe is an offline wildfire smoke planner for classrooms: exact mass-balance PM2.5 modeling, DIY Corsi-Rosenthal sizing, 24-hour smoke and multi-day filter-loading simulation, 5-year cost comparison, and mask estimates. Zero backend, zero tracking, zero dependencies.
 
 ## The Problem
@@ -40,7 +40,7 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 
 6. **5-Year TCO and Noise-vs-CADR Comparator (v10)**: Compares three clean-air options over 5 years: Commercial True HEPA, DIY Corsi-Rosenthal MERV-13 Box, and HVAC MERV-13 Upgrade. Computes exact upfront cost, replacement filter cadence (normal vs accelerated wildfire-smoke season), electricity draw from watts times hours times kWh rate, exact CADR delivery, cost per 100 CFM, and annual CADR per dollar. Four clickable scenario presets (Standard Classroom, Smoke-Season Family Room, Quiet Bedroom Night Mode, Tight Budget Starter). Honest acoustic dBA trade-off disclosure beside every figure. Pure-DOM SVG cumulative-cost and annual-CADR-per-dollar charts. OWASP-safe CSV export and beforeprint summary.
 
-7. **Smoke Event Filter-Loading and Replacement Estimator (v11)**: Couples the same well-mixed mass-balance ODE to a filter dust-loading model across 24-hour, 48-hour, 72-hour, and 7-day smoke timelines. Tracks cumulative particle mass captured by each filter in grams, computes delivered CADR degradation as filters load (linear degradation model), reports the lowest eACH during the event, determines the minimum purifier count that holds the 5 eACH target with degradation and mid-event swaps, and schedules exact filter replacement times when loading crosses the 80 percent threshold. Four smoke event timeline presets (24h Plume Surge, 72h Smoke Siege, 7-Day Smoke Wave, 48h Extreme Smoke). Three filter type presets (MERV-13 1 inch at 80 g DHC, MERV-13 4 inch at 250 g DHC, True HEPA H13 at 400 g DHC). Particle mass multiplier (default 2.0) accounts for total suspended particles versus PM2.5 alone. Pure-DOM SVG CADR degradation chart with rated-CADR reference line and replacement event markers. OWASP-safe CSV export of the full hourly timeline with per-unit loading columns. Beforeprint summary. All dust holding capacities and degradation curves are planning assumptions, not lab measurements.
+7. **Smoke Event Filter-Loading and Replacement Estimator (v11, extended in v13)**: Couples the same well-mixed mass-balance ODE to a filter dust-loading model across timelines from 24 hours to a full 90-day smoke season. Tracks cumulative particle mass captured by each filter in grams, computes delivered CADR degradation as filters load (linear degradation model), reports the lowest eACH during the event, determines the minimum purifier count that holds the 5 eACH target with degradation and mid-event swaps, and schedules exact filter replacement times when loading crosses the 80 percent threshold. Six smoke timeline presets (24h Plume Surge, 48h Extreme Smoke, 72h Smoke Siege, 7-Day Smoke Wave, 30-Day Smoke Season at 720 h, 90-Day Smoke Season at 2160 h; season timelines repeat 7-day waves with clean breaks as deterministic planning patterns, not forecasts). Four filter type presets with smoke-adjusted dust holding capacities (compact 15 g, MERV-13 1 inch 30 g, MERV-13 4 inch 90 g, True HEPA H13 60 g; lab ASHRAE 52.2 ratings use test dust, while fine smoke particles surface-load media far faster, and smoke-event guidance advises replacement every few weeks). A filter-state selector (fresh 0%, mid-season 50%, late-season 75% initial loading) models filters already part-way through their life. Shipped workflows genuinely cross the replacement threshold (a late-season compact filter during a 7-day wave, the default CR filter late-season over a 30-day season, the default CR filter mid-season over a 90-day season), while fresh filters at UI defaults honestly report no swap on every shipped timeline. Particle mass multiplier (default 2.0) accounts for total suspended particles versus PM2.5 alone. Pure-DOM SVG CADR degradation chart with rated-CADR reference line and replacement event markers. OWASP-safe CSV export of the full hourly timeline with per-unit loading columns. Beforeprint summary. All dust holding capacities and degradation curves are planning assumptions, not lab measurements.
 
 8. **PM2.5 and AQI Converter**: Bidirectional conversion using the revised 2024 US EPA piecewise-linear PM2.5 breakpoints, including the May 2024 Good threshold of 9.0 ug/m3. Beyond-scale disclosure for AQI values above 500.
 
@@ -74,16 +74,16 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 ### Impact
 
 - **Accessibility**: Free, open-source (MIT), runs on any device with a browser. No installation, no cost, no account required. Works fully offline after first visit.
-- **Educational equity**: Schools in low-income areas can build DIY Corsi-Rosenthal boxes at roughly 1/7th the cost of commercial HEPA units. The fleet rollout planner shows exact 5-year savings. The filter-loading estimator helps schools plan filter replacement schedules during prolonged smoke events.
+- **Educational equity**: Schools in low-income areas can build DIY Corsi-Rosenthal boxes at roughly 1/7th the upfront cost of commercial HEPA units ($130 vs $900 per room) and roughly half the 5-year total cost ($1,118 vs $2,173 per room). The fleet rollout planner shows exact 5-year savings. The filter-loading estimator helps schools plan filter replacement schedules during prolonged smoke events.
 - **Privacy first**: All state stored in browser localStorage. No data ever leaves the device. Share links encode state in the URL hash with zero server involvement.
 - **Real-world relevance**: Directly addresses the increasing frequency of wildfire smoke events affecting schools nationwide, including the often-overlooked problem of filter degradation during multi-day events.
 
 ### Execution
 
-- **270 deterministic tests** passing with 0 failures (`npm test`), covering the mass-balance engine, PM2.5/AQI conversion, box counting, 24-hour simulation, TCO comparator, fleet rollout, filter-loading estimator, CSV/JSON export, share-link round-trip with hostile payload fuzzing, print card content, and service worker cache scoping.
+- **282 deterministic tests** passing with 0 failures (`npm test`), covering the mass-balance engine, PM2.5/AQI conversion, box counting, 24-hour simulation, TCO comparator, fleet rollout, filter-loading estimator, filter-life horizons and replacement reachability, CSV/JSON export, share-link round-trip with hostile payload fuzzing, print card content, and service worker cache scoping.
 - **Static syntax checks** (`npm run check`) validate all 6 JavaScript files.
 - **Zero external runtime URLs**: Verified by automated scan. The only URLs are W3C XML namespace identifiers and documentation hyperlinks in the page footer; no external resources are fetched.
-- **PWA ready**: Service worker `airsafe-v12` cache with prefix-scoped cleanup, `ignoreSearch` cache reads, synchronous `waitUntil`-guarded cache writes, and `skipWaiting`/`clients.claim` lifecycle.
+- **PWA ready**: Service worker `airsafe-v13` cache with prefix-scoped cleanup, `ignoreSearch` cache reads, synchronous `waitUntil`-guarded cache writes, and `skipWaiting`/`clients.claim` lifecycle.
 - **WCAG AA accessible**: 44px minimum touch targets on narrow viewports, semantic HTML, keyboard-operable controls, aria-live regions, light/dark themes, `prefers-reduced-motion` support.
 
 ### Presentation
@@ -106,7 +106,7 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 
 ```
 Run with:
-npm test        # 270 deterministic tests (0 failures)
+npm test        # 282 deterministic tests (0 failures)
 npm run check   # Syntax check on all 6 JS files
 ```
 
@@ -141,7 +141,9 @@ Built with AI-assisted coding and design tools; all equations, exports, offline 
 | Commercial HEPA CADR, watts, prices | Planning assumptions, not measurements of specific products |
 | Outdoor recess bands | Washington State Department of Health guide 334-332 |
 | Building leakage, penetration, deposition | Planning assumptions changeable in the app |
-| Filter-loading DHC (80 g / 250 g / 400 g) | Conservative planning assumptions for smoke-specific dust holding capacity by filter class |
+| Filter-loading DHC (15 g compact / 30 g MERV-13 1 inch / 90 g MERV-13 4 inch / 60 g HEPA H13) | Smoke-adjusted planning assumptions by filter class; lab ASHRAE 52.2 ratings use test dust, while fine smoke particles surface-load media far faster |
+| Filter-loading filter states (fresh 0% / mid-season 50% / late-season 75%) | Planning assumptions for filters already part-way through their life when the window begins |
+| Filter-loading timelines (24h to 90-day season, 2160 h max) | Deterministic planning patterns; season timelines repeat 7-day waves with clean breaks, not forecasts |
 | Filter-loading particle mass multiplier (2.0) | Planning assumption within the published 1.5 to 3 times range for total suspended particles versus PM2.5 during wildfire smoke |
 | Filter-loading linear CADR degradation | Simplification of the real pressure-drop curve; real degradation is nonlinear and fan-curve dependent |
 
@@ -165,7 +167,7 @@ Direct file opening (opening index.html directly) also works. The service worker
 index.html              Single-page app, semantic HTML
 styles.css              Light + dark themes, @media print card
 manifest.webmanifest    PWA manifest
-sw.js                   Scoped service worker (airsafe-v12 cache)
+sw.js                   Scoped service worker (airsafe-v13 cache)
 icon.svg                App icon
 .nojekyll               GitHub Pages static site support
 LICENSE                 MIT
@@ -177,7 +179,7 @@ src/
   smoke_load_estimator.js  Filter-loading and replacement estimator (v11)
   app.js                UI wiring, charts, exports, share links
 tests/
-  airsafe.test.mjs      270 deterministic tests
+  airsafe.test.mjs      282 deterministic tests
 ```
 
 ## License

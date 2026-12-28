@@ -117,6 +117,7 @@
     downloadTcoCsvButton: document.getElementById("downloadTcoCsvButton"),
     smokeLoadScenario: document.getElementById("smokeLoadScenario"),
     smokeLoadFilterType: document.getElementById("smokeLoadFilterType"),
+    smokeLoadFilterState: document.getElementById("smokeLoadFilterState"),
     smokeLoadPurifierCount: document.getElementById("smokeLoadPurifierCount"),
     smokeLoadRatedCadr: document.getElementById("smokeLoadRatedCadr"),
     smokeLoadNote: document.getElementById("smokeLoadNote"),
@@ -146,6 +147,7 @@
   let currentSmokeLoadResult = null;
   let activeSmokeLoadScenarioId = smokeLoad.DEFAULT_SMOKE_LOAD_SCENARIO_ID;
   let activeSmokeLoadFilterId = smokeLoad.DEFAULT_FILTER_PRESET_ID;
+  let activeSmokeLoadFilterStateId = smokeLoad.DEFAULT_FILTER_STATE_ID;
 
   function clone(value) {
     return JSON.parse(JSON.stringify(value));
@@ -1802,6 +1804,16 @@
     elements.smokeLoadFilterType.value = activeSmokeLoadFilterId;
   }
 
+  function renderSmokeLoadFilterStateOptions() {
+    clearNode(elements.smokeLoadFilterState);
+    for (const filterState of smokeLoad.getFilterStates()) {
+      const option = makeElement("option", null, filterState.label);
+      option.value = filterState.id;
+      elements.smokeLoadFilterState.appendChild(option);
+    }
+    elements.smokeLoadFilterState.value = activeSmokeLoadFilterStateId;
+  }
+
   function renderSmokeLoadSummary(result) {
     clearNode(elements.smokeLoadSummaryGrid);
     const s = result.summary;
@@ -1927,7 +1939,7 @@
     if (result.replacementEvents.length === 0) {
       const note = makeElement("div", "smoke-load-no-swaps");
       note.appendChild(makeElement("strong", null, "No filter swaps needed. "));
-      note.appendChild(makeElement("span", null, "No filter reaches its replacement threshold during this event. CADR degrades but stays above the swap threshold."));
+      note.appendChild(makeElement("span", null, "No filter reaches its replacement threshold during this window. CADR degrades but stays above the swap threshold. Choose a longer timeline (30-day or 90-day smoke season) or a partially loaded mid-season filter state to see replacement scheduling fire."));
       elements.smokeLoadReplacements.appendChild(note);
       return;
     }
@@ -1961,7 +1973,12 @@
       return;
     }
     const scenario = smokeLoad.getSmokeLoadScenario(activeSmokeLoadScenarioId);
-    elements.smokeLoadNote.textContent = scenario ? scenario.label : "custom";
+    const filterState = smokeLoad.getFilterState(activeSmokeLoadFilterStateId);
+    const parts = [scenario ? scenario.label : "custom"];
+    if (filterState && filterState.initialLoadingFraction > 0) {
+      parts.push(filterState.label);
+    }
+    elements.smokeLoadNote.textContent = parts.join(" / ");
     renderSmokeLoadSummary(currentSmokeLoadResult);
     renderSmokeLoadChart(currentSmokeLoadResult);
     renderSmokeLoadReplacements(currentSmokeLoadResult);
@@ -1973,7 +1990,9 @@
         || smokeLoad.getSmokeLoadScenario(smokeLoad.DEFAULT_SMOKE_LOAD_SCENARIO_ID);
       const filterPreset = smokeLoad.getFilterPreset(activeSmokeLoadFilterId)
         || smokeLoad.getFilterPreset(smokeLoad.DEFAULT_FILTER_PRESET_ID);
-      if (!scenario || !filterPreset || !currentResult) {
+      const filterState = smokeLoad.getFilterState(activeSmokeLoadFilterStateId)
+        || smokeLoad.getFilterState(smokeLoad.DEFAULT_FILTER_STATE_ID);
+      if (!scenario || !filterPreset || !filterState || !currentResult) {
         currentSmokeLoadResult = null;
         renderSmokeLoad();
         return;
@@ -1995,7 +2014,8 @@
           label: filterPreset.shortLabel,
           ratedCadrCfm: ratedCadr,
           count,
-          dustHoldingCapacityGrams: filterPreset.dustHoldingCapacityGrams
+          dustHoldingCapacityGrams: filterPreset.dustHoldingCapacityGrams,
+          initialLoadingFraction: filterState.initialLoadingFraction
         }]
       });
     } catch (error) {
@@ -2411,9 +2431,16 @@
       const preset = smokeLoad.getFilterPreset(activeSmokeLoadFilterId);
       if (preset) {
         // Update the rated CADR input to a sensible default for this filter class.
-        const defaultCadr = preset.id === "hepa_h13" ? 240 : preset.id === "merv13_4inch" ? 200 : 450;
+        const defaultCadr = preset.id === "hepa_h13" ? 240
+          : preset.id === "merv13_4inch" ? 200
+          : preset.id === "compact_filter" ? 150
+          : 450;
         elements.smokeLoadRatedCadr.value = String(defaultCadr);
       }
+      updateSmokeLoad();
+    });
+    elements.smokeLoadFilterState.addEventListener("change", () => {
+      activeSmokeLoadFilterStateId = elements.smokeLoadFilterState.value;
       updateSmokeLoad();
     });
     elements.smokeLoadPurifierCount.addEventListener("input", () => {
@@ -2508,6 +2535,7 @@
     renderTcoScenarioButtons();
     renderSmokeLoadScenarioOptions();
     renderSmokeLoadFilterOptions();
+    renderSmokeLoadFilterStateOptions();
     renderChecklist();
     bindSimpleControls();
     bindFleetControls();

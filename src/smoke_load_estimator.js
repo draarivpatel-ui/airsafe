@@ -12,11 +12,13 @@
   // During a prolonged smoke event a filter captures particle mass with every
   // cubic metre of air it cleans. As the filter loads, pressure drop rises and
   // delivered CADR falls, so a room that started the event at 5 or more eACH
-  // can silently drift below target by day three. This module couples the same
+  // can silently drift below target over a multi-week smoke season, and a
+  // filter that is already part-way through its life when an event begins can
+  // cross its replacement threshold within days. This module couples the same
   // well-mixed mass-balance ODE used everywhere else in AirSafe to a filter
-  // dust-loading model, step by step across a multi-hour or multi-day smoke
-  // event, and reports exactly when each filter crosses its replacement
-  // threshold.
+  // dust-loading model, step by step across a multi-hour, multi-day, or
+  // season-long smoke timeline, and reports exactly when each filter crosses
+  // its replacement threshold.
   //
   // All dust holding capacities and degradation curves are planning
   // assumptions, not lab measurements. Real filter life depends on the
@@ -28,7 +30,7 @@
   const DEFAULT_REPLACE_THRESHOLD_FRACTION = 0.8;
   const DEFAULT_TARGET_EACH = 5.0;
   const GOOD_THRESHOLD_PM25 = 9.0;
-  const MAX_TIMELINE_HOURS = 168;
+  const MAX_TIMELINE_HOURS = 2160;
   const MAX_PURIFIER_SEARCH = 60;
 
   function deepFreeze(value) {
@@ -60,25 +62,38 @@
 
   // Filter presets. Dust holding capacity (DHC) is the mass of captured
   // particles, in grams, at which the filter reaches its replacement
-  // threshold. These are conservative planning assumptions for each filter
-  // class, not measurements of a specific product. Real DHC varies with media
-  // area, pleat depth, and the particle size distribution. The degradation
-  // model is linear: delivered CADR falls in proportion to the fraction of
-  // DHC used, which is a simplification of the real pressure-drop curve.
+  // threshold. These are smoke-adjusted planning assumptions for each filter
+  // class, not measurements of a specific product. Lab DHC ratings (ASHRAE
+  // Standard 52.2) are measured with standardized test dust; fine, sticky
+  // wildfire smoke particles blind filter media at the surface far faster,
+  // and public-health guidance during smoke events advises replacing filters
+  // every few weeks instead of the normal multi-month interval. Real DHC
+  // varies with media area, pleat depth, humidity, and the particle size
+  // distribution. The degradation model is linear: delivered CADR falls in
+  // proportion to the fraction of DHC used, which is a simplification of the
+  // real pressure-drop curve.
   const FILTER_PRESETS = deepFreeze({
+    compact_filter: {
+      id: "compact_filter",
+      label: "Compact purifier filter (small unit)",
+      shortLabel: "Compact",
+      dustHoldingCapacityGrams: 15,
+      typicalUse: "Small commercial purifier, single compact filter",
+      note: "Small media area surface-loads fastest during heavy smoke. Planning assumption for compact units; real capacity varies with media area and particle size."
+    },
     merv13_1inch: {
       id: "merv13_1inch",
       label: "MERV-13, 1 inch (Corsi-Rosenthal)",
       shortLabel: "MERV-13 1in",
-      dustHoldingCapacityGrams: 80,
+      dustHoldingCapacityGrams: 30,
       typicalUse: "DIY Corsi-Rosenthal box, single-filter box fan",
-      note: "Four of these make a Corsi-Rosenthal box. Thin media loads fastest during heavy smoke."
+      note: "Smoke-adjusted capacity: fine smoke particles blind thin 1 inch media at the surface far faster than ASHRAE 52.2 test dust, and smoke-event guidance advises replacement every few weeks. Four of these make a Corsi-Rosenthal box."
     },
     merv13_4inch: {
       id: "merv13_4inch",
       label: "MERV-13, 4 inch deep media",
       shortLabel: "MERV-13 4in",
-      dustHoldingCapacityGrams: 250,
+      dustHoldingCapacityGrams: 90,
       typicalUse: "HVAC upgrade, deep-media cabinet purifier",
       note: "Deeper pleats hold roughly three times the dust of a 1 inch filter before replacement."
     },
@@ -86,9 +101,9 @@
       id: "hepa_h13",
       label: "True HEPA H13 (commercial)",
       shortLabel: "HEPA H13",
-      dustHoldingCapacityGrams: 400,
+      dustHoldingCapacityGrams: 60,
       typicalUse: "Commercial HEPA purifier",
-      note: "Dense HEPA media captures more mass per area but costs more per replacement."
+      note: "Dense HEPA media captures more mass per area but still blinds at the surface during heavy smoke. Planning assumption for a large commercial unit."
     }
   });
 
@@ -103,11 +118,39 @@
   const FILTER_PRESET_IDS = Object.keys(FILTER_PRESETS);
   const DEFAULT_FILTER_PRESET_ID = "merv13_1inch";
 
-  // Multi-day smoke event timelines. Each entry is a flat array of hourly
-  // outdoor PM2.5 values in ug/m3. The 24-hour entries mirror the presets in
-  // the main engine; the multi-day entries extend the same realistic patterns
-  // across a prolonged event.
-  const SMOKE_LOAD_SCENARIOS = deepFreeze({
+  // Filter state at the start of the modeled window. A filter that has already
+  // captured part of its dust holding capacity before the window begins (for
+  // example a mid-season filter part-way through a weeks-long smoke season)
+  // starts part-way up the degradation curve with proportionally reduced
+  // delivered CADR. These fractions are planning assumptions, not measurements.
+  const FILTER_STATE_PRESETS = deepFreeze({
+    fresh: {
+      id: "fresh",
+      label: "Fresh filter (0% loaded)",
+      initialLoadingFraction: 0
+    },
+    mid_season: {
+      id: "mid_season",
+      label: "Mid-season filter (50% loaded)",
+      initialLoadingFraction: 0.5
+    },
+    late_season: {
+      id: "late_season",
+      label: "Late-season filter (75% loaded)",
+      initialLoadingFraction: 0.75
+    }
+  });
+
+  const FILTER_STATE_IDS = Object.keys(FILTER_STATE_PRESETS);
+  const DEFAULT_FILTER_STATE_ID = "fresh";
+
+  // Smoke event timelines. Each entry is a flat array of hourly outdoor PM2.5
+  // values in ug/m3. The 24-hour entries mirror the presets in the main
+  // engine; the multi-day entries extend the same realistic patterns across a
+  // prolonged event; the season-long entries repeat those patterns across
+  // weeks with clean breaks, because a real smoke season is a series of waves
+  // rather than one continuous plume.
+  const baseSmokeLoadScenarios = {
     "plume-surge-24h": {
       id: "plume-surge-24h",
       label: "24h Plume Surge",
@@ -137,7 +180,46 @@
         480, 490, 500, 495, 485, 470, 450, 430, 410, 395, 380, 370
       ]
     }
-  });
+  };
+
+  // Season-long timelines repeat a 10-day cycle: one 7-day smoke wave (the
+  // smoke-wave-7d shape scaled by a per-cycle peak factor) followed by three
+  // clean-break days. The pattern is deterministic and easy to audit. These
+  // are planning patterns, not forecasts.
+  const CLEAN_BREAK_DAY_HOURLY = [15, 12, 10, 8, 8, 10, 12, 15, 18, 20, 22, 20, 18, 15, 12, 10, 8, 8, 10, 12, 15, 18, 20, 15];
+  const SEASON_PEAK_FACTORS = [1.0, 0.85, 1.15, 0.75, 1.0, 0.95, 0.7, 1.1, 0.9];
+
+  function buildSmokeSeasonTimeline(cycles) {
+    const wave = baseSmokeLoadScenarios["smoke-wave-7d"].outdoorPm25ByHour;
+    const hours = [];
+    for (let cycle = 0; cycle < cycles; cycle += 1) {
+      const factor = SEASON_PEAK_FACTORS[cycle % SEASON_PEAK_FACTORS.length];
+      for (const value of wave) {
+        hours.push(roundTo(value * factor, 1));
+      }
+      for (let day = 0; day < 3; day += 1) {
+        for (const value of CLEAN_BREAK_DAY_HOURLY) {
+          hours.push(value);
+        }
+      }
+    }
+    return hours;
+  }
+
+  const SMOKE_LOAD_SCENARIOS = deepFreeze(Object.assign(baseSmokeLoadScenarios, {
+    "smoke-season-30d": {
+      id: "smoke-season-30d",
+      label: "30-Day Smoke Season",
+      description: "A month of three smoke waves with clean breaks, 720 hours. Planning pattern for a typical bad smoke month.",
+      outdoorPm25ByHour: buildSmokeSeasonTimeline(3)
+    },
+    "smoke-season-90d": {
+      id: "smoke-season-90d",
+      label: "90-Day Smoke Season",
+      description: "A full season of nine smoke waves with clean breaks, 2160 hours. Cumulative seasonal loading planning pattern.",
+      outdoorPm25ByHour: buildSmokeSeasonTimeline(9)
+    }
+  }));
 
   const SMOKE_LOAD_SCENARIO_IDS = Object.keys(SMOKE_LOAD_SCENARIOS);
   const DEFAULT_SMOKE_LOAD_SCENARIO_ID = "smoke-siege-72h";
@@ -158,6 +240,15 @@
   function getFilterPreset(id) {
     const preset = FILTER_PRESETS[id];
     return preset ? clone(preset) : null;
+  }
+
+  function getFilterStates() {
+    return clone(Object.values(FILTER_STATE_PRESETS));
+  }
+
+  function getFilterState(id) {
+    const state = FILTER_STATE_PRESETS[id];
+    return state ? clone(state) : null;
   }
 
   // OWASP-safe CSV cell escaping. Neutralizes formula injection by prefixing
@@ -228,6 +319,11 @@
         }
         if (!finiteNumber(p.dustHoldingCapacityGrams) || p.dustHoldingCapacityGrams <= 0) {
           errors.push(`purifiers[${i}].dustHoldingCapacityGrams must be a positive finite number.`);
+        }
+        if (p.initialLoadingFraction !== undefined) {
+          if (!finiteNumber(p.initialLoadingFraction) || p.initialLoadingFraction < 0 || p.initialLoadingFraction >= 1) {
+            errors.push(`purifiers[${i}].initialLoadingFraction must be at least 0 and less than 1.`);
+          }
         }
       }
     }
@@ -316,6 +412,9 @@
       const group = options.purifiers[g];
       const preset = group.filterPresetId ? FILTER_PRESETS[group.filterPresetId] : null;
       const label = group.label || (preset ? preset.label : `Purifier group ${g + 1}`);
+      // A filter that already captured part of its capacity before the window
+      // begins starts part-way up the degradation curve.
+      const initialLoading = group.initialLoadingFraction === undefined ? 0 : group.initialLoadingFraction;
       for (let u = 0; u < group.count; u += 1) {
         units.push({
           groupIndex: g,
@@ -324,9 +423,10 @@
           groupLabel: label,
           ratedCadrCfm: group.ratedCadrCfm,
           dustHoldingCapacityGrams: group.dustHoldingCapacityGrams,
-          cumulativeMassGrams: 0,
-          loadingFraction: 0,
-          effectiveCadrCfm: group.ratedCadrCfm,
+          initialLoadingFraction: initialLoading,
+          cumulativeMassGrams: initialLoading * group.dustHoldingCapacityGrams,
+          loadingFraction: initialLoading,
+          effectiveCadrCfm: group.ratedCadrCfm * Math.max(0, 1 - initialLoading),
           replacementHour: null,
           totalSwaps: 0
         });
@@ -440,6 +540,7 @@
       groupLabel: u.groupLabel,
       ratedCadrCfm: u.ratedCadrCfm,
       dustHoldingCapacityGrams: u.dustHoldingCapacityGrams,
+      initialLoadingFraction: roundTo(u.initialLoadingFraction, 4),
       finalLoadingFraction: roundTo(u.loadingFraction, 4),
       finalEffectiveCadrCfm: roundTo(u.effectiveCadrCfm, 1),
       totalMassCapturedGrams: roundTo(u.cumulativeMassGrams, 3),
@@ -454,14 +555,15 @@
     let minPurifiersForTarget = null;
     if (options.purifiers.length > 0) {
       const first = options.purifiers[0];
+      const trialInitialLoading = first.initialLoadingFraction === undefined ? 0 : first.initialLoadingFraction;
       for (let count = 1; count <= MAX_PURIFIER_SEARCH; count += 1) {
         const trialUnits = [];
         for (let u = 0; u < count; u += 1) {
           trialUnits.push({
             ratedCadrCfm: first.ratedCadrCfm,
             dustHoldingCapacityGrams: first.dustHoldingCapacityGrams,
-            cumulativeMassGrams: 0,
-            effectiveCadrCfm: first.ratedCadrCfm
+            cumulativeMassGrams: trialInitialLoading * first.dustHoldingCapacityGrams,
+            effectiveCadrCfm: first.ratedCadrCfm * Math.max(0, 1 - trialInitialLoading)
           });
         }
         let trialMinEach = Infinity;
@@ -679,6 +781,9 @@
     FILTER_PRESETS,
     FILTER_PRESET_IDS,
     DEFAULT_FILTER_PRESET_ID,
+    FILTER_STATE_PRESETS,
+    FILTER_STATE_IDS,
+    DEFAULT_FILTER_STATE_ID,
     SMOKE_LOAD_SCENARIOS,
     SMOKE_LOAD_SCENARIO_IDS,
     DEFAULT_SMOKE_LOAD_SCENARIO_ID,
@@ -686,6 +791,8 @@
     getSmokeLoadScenario,
     getFilterPresets,
     getFilterPreset,
+    getFilterStates,
+    getFilterState,
     simulateFilterLoading,
     csvEscape,
     exportSmokeLoadCsv,
