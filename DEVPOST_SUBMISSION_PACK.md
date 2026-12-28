@@ -16,7 +16,7 @@
 **Tagline:** Zero-backend indoor air quality planner that tells teachers if their classroom is safe, how many Corsi-Rosenthal boxes to build, whether outdoor recess is OK, and when to replace filters during a multi-day smoke event.
 
 **Short Description (280 characters):**
-AirSafe is an offline-first wildfire smoke planner for classrooms. Exact mass-balance PM2.5 modeling, DIY Corsi-Rosenthal box sizing, 24-hour smoke simulation, multi-day filter-loading degradation, 5-year cost comparison, and mask effectiveness. Zero backend, zero tracking, zero dependencies.
+AirSafe is an offline wildfire smoke planner for classrooms: exact mass-balance PM2.5 modeling, DIY Corsi-Rosenthal sizing, 24-hour smoke and multi-day filter-loading simulation, 5-year cost comparison, and mask estimates. Zero backend, zero tracking, zero dependencies.
 
 ## The Problem
 
@@ -61,7 +61,7 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 - **Revised 2024 EPA breakpoints**: Implements the May 2024 US EPA piecewise-linear PM2.5-to-AQI conversion including the new 9.0 ug/m3 Good threshold.
 - **Cumulative dose integration**: The 24-hour simulator integrates inhaled dose exactly: `dose = Css * dt + (C0 - Css) * (1 - exp(-L * dt)) / L`.
 - **Minimum purifier search with degradation (v11)**: Deterministic incremental search re-simulates the full timeline for each candidate purifier count, accounting for CADR degradation and mid-event filter swaps, until the lowest eACH across every hour meets the target.
-- **Zero external dependencies**: No CDNs, no frameworks, no external fonts, no analytics. Plain HTML, CSS, and ES modules.
+- **Zero external dependencies**: No CDNs, no frameworks, no external fonts, no analytics. Plain HTML, CSS, and classic UMD scripts.
 
 ### Innovation
 
@@ -82,7 +82,7 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 
 - **270 deterministic tests** passing with 0 failures (`npm test`), covering the mass-balance engine, PM2.5/AQI conversion, box counting, 24-hour simulation, TCO comparator, fleet rollout, filter-loading estimator, CSV/JSON export, share-link round-trip with hostile payload fuzzing, print card content, and service worker cache scoping.
 - **Static syntax checks** (`npm run check`) validate all 6 JavaScript files.
-- **Zero external runtime URLs**: Verified by automated scan. The only URLs are W3C XML namespace identifiers and documentation links in comments.
+- **Zero external runtime URLs**: Verified by automated scan. The only URLs are W3C XML namespace identifiers and visible footer documentation links.
 - **PWA ready**: Service worker `airsafe-v12` cache with prefix-scoped cleanup, `ignoreSearch` cache reads, synchronous `waitUntil`-guarded cache writes, and `skipWaiting`/`clients.claim` lifecycle.
 - **WCAG AA accessible**: 44px minimum touch targets on narrow viewports, semantic HTML, keyboard-operable controls, aria-live regions, light/dark themes, `prefers-reduced-motion` support.
 
@@ -95,7 +95,7 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 
 ## Technology Stack
 
-- Pure JavaScript (ES modules)
+- Pure JavaScript (classic UMD scripts)
 - HTML5 with semantic markup
 - CSS custom properties for theming
 - Service Worker API for offline PWA
@@ -126,7 +126,7 @@ Test coverage includes:
 
 ## AI-Assisted Development Disclosure
 
-Built with AI-assisted coding and design tools; all equations, exports, offline behavior, and tests were implemented and verified locally. AI tools wrote most of the code, tests, and text, including this README, and an AI tool checked the sources. AirSafe itself uses no AI when it runs. This project has no test of its estimates against an air monitor in a real classroom. The human developer selected the project scope, chose which models to implement, curate sources, and made final decisions about features and presentation.
+Built with AI-assisted coding and design tools; all equations, exports, offline behavior, and tests were implemented and verified locally. AI tools wrote most of the code, tests, and text, including this README, and an AI tool checked the sources. AirSafe itself uses no AI when it runs. This project has no test of its estimates against an air monitor in a real classroom. The human developer selected the project scope, chose which models to implement, curated sources, and made final decisions about features and presentation.
 
 ## Sources and Assumptions
 
@@ -167,7 +167,7 @@ styles.css              Light + dark themes, @media print card
 manifest.webmanifest    PWA manifest
 sw.js                   Scoped service worker (airsafe-v12 cache)
 icon.svg                App icon
-.nojekyll               GitHub Pages ES module support
+.nojekyll               GitHub Pages static site support
 LICENSE                 MIT
 README.md               Full documentation with sources
 DEVPOST_SUBMISSION_PACK.md  This file
