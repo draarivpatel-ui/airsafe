@@ -61,7 +61,7 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 - **Revised 2024 EPA breakpoints**: Implements the May 2024 US EPA piecewise-linear PM2.5-to-AQI conversion including the new 9.0 ug/m3 Good threshold.
 - **Cumulative dose integration**: The 24-hour simulator integrates inhaled dose exactly: `dose = Css * dt + (C0 - Css) * (1 - exp(-L * dt)) / L`.
 - **Minimum purifier search with degradation (v11)**: Deterministic incremental search re-simulates the full timeline for each candidate purifier count, accounting for CADR degradation and mid-event filter swaps, until the lowest eACH across every hour meets the target.
-- **Zero external dependencies**: No CDNs, no frameworks, no external fonts, no analytics. Plain HTML, CSS, and classic UMD scripts.
+- **Zero external dependencies**: No CDNs, no frameworks, no external fonts, no analytics. Plain HTML, CSS, and classic JavaScript (UMD pattern, zero dependencies).
 
 ### Innovation
 
@@ -82,7 +82,7 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 
 - **270 deterministic tests** passing with 0 failures (`npm test`), covering the mass-balance engine, PM2.5/AQI conversion, box counting, 24-hour simulation, TCO comparator, fleet rollout, filter-loading estimator, CSV/JSON export, share-link round-trip with hostile payload fuzzing, print card content, and service worker cache scoping.
 - **Static syntax checks** (`npm run check`) validate all 6 JavaScript files.
-- **Zero external runtime URLs**: Verified by automated scan. The only URLs are W3C XML namespace identifiers and visible footer documentation links.
+- **Zero external runtime URLs**: Verified by automated scan. The only URLs are W3C XML namespace identifiers and documentation hyperlinks in the page footer; no external resources are fetched.
 - **PWA ready**: Service worker `airsafe-v12` cache with prefix-scoped cleanup, `ignoreSearch` cache reads, synchronous `waitUntil`-guarded cache writes, and `skipWaiting`/`clients.claim` lifecycle.
 - **WCAG AA accessible**: 44px minimum touch targets on narrow viewports, semantic HTML, keyboard-operable controls, aria-live regions, light/dark themes, `prefers-reduced-motion` support.
 
@@ -95,7 +95,7 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 
 ## Technology Stack
 
-- Pure JavaScript (classic UMD scripts)
+- Classic JavaScript (UMD pattern, zero dependencies)
 - HTML5 with semantic markup
 - CSS custom properties for theming
 - Service Worker API for offline PWA
