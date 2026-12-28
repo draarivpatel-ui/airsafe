@@ -80,10 +80,10 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 
 ### Execution
 
-- **269 deterministic tests** passing with 0 failures (`npm test`), covering the mass-balance engine, PM2.5/AQI conversion, box counting, 24-hour simulation, TCO comparator, fleet rollout, filter-loading estimator, CSV/JSON export, share-link round-trip with hostile payload fuzzing, print card content, and service worker cache scoping.
+- **270 deterministic tests** passing with 0 failures (`npm test`), covering the mass-balance engine, PM2.5/AQI conversion, box counting, 24-hour simulation, TCO comparator, fleet rollout, filter-loading estimator, CSV/JSON export, share-link round-trip with hostile payload fuzzing, print card content, and service worker cache scoping.
 - **Static syntax checks** (`npm run check`) validate all 6 JavaScript files.
 - **Zero external runtime URLs**: Verified by automated scan. The only URLs are W3C XML namespace identifiers and documentation links in comments.
-- **PWA ready**: Service worker `airsafe-v11` cache with prefix-scoped cleanup, `ignoreSearch` cache reads, synchronous `waitUntil`-guarded cache writes, and `skipWaiting`/`clients.claim` lifecycle.
+- **PWA ready**: Service worker `airsafe-v12` cache with prefix-scoped cleanup, `ignoreSearch` cache reads, synchronous `waitUntil`-guarded cache writes, and `skipWaiting`/`clients.claim` lifecycle.
 - **WCAG AA accessible**: 44px minimum touch targets on narrow viewports, semantic HTML, keyboard-operable controls, aria-live regions, light/dark themes, `prefers-reduced-motion` support.
 
 ### Presentation
@@ -106,7 +106,7 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 
 ```
 Run with:
-npm test        # 269 deterministic tests (0 failures)
+npm test        # 270 deterministic tests (0 failures)
 npm run check   # Syntax check on all 6 JS files
 ```
 
@@ -165,7 +165,7 @@ Direct file opening (opening index.html directly) also works. The service worker
 index.html              Single-page app, semantic HTML
 styles.css              Light + dark themes, @media print card
 manifest.webmanifest    PWA manifest
-sw.js                   Scoped service worker (airsafe-v11 cache)
+sw.js                   Scoped service worker (airsafe-v12 cache)
 icon.svg                App icon
 .nojekyll               GitHub Pages ES module support
 LICENSE                 MIT
@@ -177,7 +177,7 @@ src/
   smoke_load_estimator.js  Filter-loading and replacement estimator (v11)
   app.js                UI wiring, charts, exports, share links
 tests/
-  airsafe.test.mjs      269 deterministic tests
+  airsafe.test.mjs      270 deterministic tests
 ```
 
 ## License

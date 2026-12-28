@@ -146,7 +146,7 @@ test("service worker only clears this app's cache family", () => {
 
 test("service worker uses network-first updates with scoped cache and index fallbacks", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v11"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v12"/);
   assert.match(sw, /fetch\(request\)\.then/);
   assert.match(sw, /request\.mode === "navigate"/);
   assert.match(sw, /cache\.match\(request, \{ ignoreSearch: true \}\)/);
@@ -1505,14 +1505,14 @@ function fetchEvent(request) {
   return event;
 }
 
-test("service worker install pre-caches the shell into airsafe-v11 and skips waiting", async () => {
+test("service worker install pre-caches the shell into airsafe-v12 and skips waiting", async () => {
   const { handlers, calls } = bootServiceWorker();
   const event = { waitUntilCalls: [], waitUntil(promise) { this.waitUntilCalls.push(promise); } };
   handlers.install(event);
   // waitUntil is registered synchronously during dispatch.
   assert.equal(event.waitUntilCalls.length, 1);
   await event.waitUntilCalls[0];
-  assert.deepEqual(calls.open, ["airsafe-v11"]);
+  assert.deepEqual(calls.open, ["airsafe-v12"]);
   assert.equal(calls.addAll.length, 1);
   assert.deepEqual(calls.addAll[0].assets, ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/tco_comparator.js", "./src/smoke_load_estimator.js", "./src/app.js"]);
   assert.equal(calls.skipWaiting, 1);
@@ -1547,14 +1547,14 @@ test("service worker fetch registers waitUntil synchronously and it covers the c
   releasePut();
   await event.waitUntilCalls[0];
   assert.equal(writeFinished, true);
-  assert.deepEqual(calls.put, [{ cache: "airsafe-v11", key: "https://airsafe.test/styles.css" }]);
+  assert.deepEqual(calls.put, [{ cache: "airsafe-v12", key: "https://airsafe.test/styles.css" }]);
 });
 
-test("service worker offline reads stay scoped to airsafe-v11 with ignoreSearch", async () => {
+test("service worker offline reads stay scoped to airsafe-v12 with ignoreSearch", async () => {
   const { handlers, calls } = bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
     presetCaches: {
-      "airsafe-v11": { "https://airsafe.test/index.html": "cached-index" },
+      "airsafe-v12": { "https://airsafe.test/index.html": "cached-index" },
       "other-app-v1": { "https://airsafe.test/index.html": "other-app-index" }
     }
   });
@@ -1562,10 +1562,10 @@ test("service worker offline reads stay scoped to airsafe-v11 with ignoreSearch"
   handlers.fetch(event);
   assert.equal(event.waitUntilCalls.length, 1);
   // The query-string variation matches the cached shell only because ignoreSearch
-  // is set, and only inside airsafe-v11, never the other app's cache.
+  // is set, and only inside airsafe-v12, never the other app's cache.
   assert.equal(await event.respondWithPromise, "cached-index");
   assert.equal(calls.match.length, 1);
-  assert.equal(calls.match[0].cache, "airsafe-v11");
+  assert.equal(calls.match[0].cache, "airsafe-v12");
   // The options object comes from the worker realm, so compare it by value.
   assert.equal(JSON.stringify(calls.match[0].options), '{"ignoreSearch":true}');
   await event.waitUntilCalls[0];
@@ -1574,14 +1574,14 @@ test("service worker offline reads stay scoped to airsafe-v11 with ignoreSearch"
 test("service worker offline fallback serves the cached index only for navigations", async () => {
   const boot = () => bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
-    presetCaches: { "airsafe-v11": { "https://airsafe.test/index.html": "cached-index" } }
+    presetCaches: { "airsafe-v12": { "https://airsafe.test/index.html": "cached-index" } }
   });
   const nav = boot();
   const navEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/some/page", mode: "navigate" });
   nav.handlers.fetch(navEvent);
   assert.equal(await navEvent.respondWithPromise, "cached-index");
   assert.deepEqual(nav.calls.match.map((entry) => entry.key), ["https://airsafe.test/some/page", "./index.html"]);
-  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v11" && entry.options.ignoreSearch === true));
+  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v12" && entry.options.ignoreSearch === true));
   const sub = boot();
   const subEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/missing.js", mode: "same-origin" });
   sub.handlers.fetch(subEvent);
@@ -2135,6 +2135,58 @@ test("copied button state CSS maintains WCAG AA contrast in both themes", () => 
   assert.match(darkBlock, /--success-soft:/);
 });
 
+// WCAG 2.1 relative luminance and contrast ratio helpers for CSS color checks.
+function hexChannelLuminance(channel) {
+  const c = channel / 255;
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+function relativeLuminance(hex) {
+  const value = hex.replace("#", "");
+  const r = parseInt(value.slice(0, 2), 16);
+  const g = parseInt(value.slice(2, 4), 16);
+  const b = parseInt(value.slice(4, 6), 16);
+  return 0.2126 * hexChannelLuminance(r) + 0.7152 * hexChannelLuminance(g) + 0.0722 * hexChannelLuminance(b);
+}
+
+function contrastRatio(foregroundHex, backgroundHex) {
+  const a = relativeLuminance(foregroundHex);
+  const b = relativeLuminance(backgroundHex);
+  const lighter = Math.max(a, b);
+  const darker = Math.min(a, b);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function cssBlockVariable(css, blockSelector, name) {
+  const blockStart = css.indexOf(blockSelector);
+  assert.notEqual(blockStart, -1, `missing ${blockSelector} block`);
+  const block = css.slice(blockStart, css.indexOf("}", blockStart));
+  const match = block.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`));
+  assert.ok(match, `missing ${name} in ${blockSelector}`);
+  return match[1];
+}
+
+test("threshold legend swatches meet WCAG AA non-text contrast in both themes", () => {
+  const css = readProjectFile("styles.css");
+  // The threshold legend sits inside the chart panel, whose background is --surface.
+  const lightSurface = cssBlockVariable(css, ":root", "--surface");
+  const darkSurface = cssBlockVariable(css, '[data-theme="dark"]', "--surface");
+  for (const name of ["good-swatch", "moderate-swatch", "unhealthy-swatch"]) {
+    const swatchRule = css.match(new RegExp(`(?<!\\[data-theme="dark"\\]\\s*)\\.${name}\\s*\\{([^}]*)\\}`));
+    assert.ok(swatchRule, `missing .${name} rule`);
+    const baseMatch = swatchRule[1].match(/background:\s*(#[0-9a-fA-F]{6})/);
+    assert.ok(baseMatch, `missing .${name} background color`);
+    const lightSwatch = baseMatch[1];
+    const darkRule = css.match(new RegExp(`\\[data-theme="dark"\\]\\s*\\.${name}\\s*\\{([^}]*)\\}`));
+    const darkMatch = darkRule ? darkRule[1].match(/background:\s*(#[0-9a-fA-F]{6})/) : null;
+    const darkSwatch = darkMatch ? darkMatch[1] : lightSwatch;
+    const lightRatio = contrastRatio(lightSwatch, lightSurface);
+    const darkRatio = contrastRatio(darkSwatch, darkSurface);
+    assert.ok(lightRatio >= 3, `light .${name} contrast ${lightRatio.toFixed(2)}:1 must be >= 3:1`);
+    assert.ok(darkRatio >= 3, `dark .${name} contrast ${darkRatio.toFixed(2)}:1 must be >= 3:1`);
+  }
+});
+
 // --- v8: multi-room school fleet rollout and 5-year budget planner ---
 
 test("fleet rollout plan derives per-room units from the active room CADR", () => {
@@ -2334,10 +2386,11 @@ test("fleet CSV export requires a valid plan", () => {
   assert.throws(() => engine.exportFleetRolloutCsv({}), /fleet rollout plan/);
 });
 
-test("service worker cache name is airsafe-v11", () => {
+test("service worker cache name is airsafe-v12", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v11"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v12"/);
   assert.doesNotMatch(sw, /airsafe-v9/);
+  assert.doesNotMatch(sw, /airsafe-v11/);
 });
 
 test("fleet rollout handles a room with no purifiers by using the box plan", () => {

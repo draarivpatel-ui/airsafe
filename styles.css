@@ -1095,11 +1095,15 @@ h3 {
 }
 
 .moderate-swatch {
-  background: #c7a227;
+  background: #9d7f19;
 }
 
 .unhealthy-swatch {
   background: #ad4545;
+}
+
+[data-theme="dark"] .unhealthy-swatch {
+  background: #e07070;
 }
 
 .savings-grid {
