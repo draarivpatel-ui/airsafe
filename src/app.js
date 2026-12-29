@@ -4,6 +4,7 @@
   const engine = window.AirSafeEngine;
   const tco = window.AirSafeTCO;
   const smokeLoad = window.AirSafeSmokeLoad;
+  const siege = window.AirSafeSiege;
   const SVG_NS = "http://www.w3.org/2000/svg";
   const STORAGE_KEY = "airsafe-state-v2";
   const OLD_STORAGE_KEY = "airsafe-state-v1";
@@ -125,7 +126,20 @@
     smokeLoadChart: document.getElementById("smokeLoadChart"),
     smokeLoadReplacements: document.getElementById("smokeLoadReplacements"),
     smokeLoadSwapPresetButton: document.getElementById("smokeLoadSwapPresetButton"),
-    downloadSmokeLoadCsvButton: document.getElementById("downloadSmokeLoadCsvButton")
+    downloadSmokeLoadCsvButton: document.getElementById("downloadSmokeLoadCsvButton"),
+    siegeNote: document.getElementById("siegeNote"),
+    siegePresets: document.getElementById("siegePresets"),
+    siegeFilterState: document.getElementById("siegeFilterState"),
+    siegeTrigger: document.getElementById("siegeTrigger"),
+    siegeCompareButton: document.getElementById("siegeCompareButton"),
+    siegeCards: document.getElementById("siegeCards"),
+    siegeLegend: document.getElementById("siegeLegend"),
+    siegeChart: document.getElementById("siegeChart"),
+    siegeScrubber: document.getElementById("siegeScrubber"),
+    siegeReadout: document.getElementById("siegeReadout"),
+    siegeTable: document.getElementById("siegeTable"),
+    siegeTakeaway: document.getElementById("siegeTakeaway"),
+    downloadSiegeCsvButton: document.getElementById("downloadSiegeCsvButton")
   };
 
   let state = {
@@ -149,6 +163,13 @@
   let activeSmokeLoadScenarioId = smokeLoad.DEFAULT_SMOKE_LOAD_SCENARIO_ID;
   let activeSmokeLoadFilterId = smokeLoad.DEFAULT_FILTER_PRESET_ID;
   let activeSmokeLoadFilterStateId = smokeLoad.DEFAULT_FILTER_STATE_ID;
+  let currentSiegePlan = null;
+  let activeSiegePresetId = siege.DEFAULT_PRESET_ID;
+  let activeSiegeFilterStateId = siege.DEFAULT_FILTER_STATE_ID;
+  let activeSiegeTrigger = siege.DEFAULT_TRIGGER_FRACTION;
+  let siegeCompareKits = false;
+  let siegeHour = 0;
+  let moveSiegeCursor = () => {};
 
   function clone(value) {
     return JSON.parse(JSON.stringify(value));
@@ -935,6 +956,15 @@
       }
     } catch (error) {
       // The core brief still prints even if the smoke-load summary cannot be computed.
+    }
+    // v13: append the multi-day siege and filter-swap plan.
+    try {
+      if (currentSiegePlan) {
+        const siegeContent = siege.siegePrintContent(currentSiegePlan);
+        appendPrintSection(siegeContent.title, siegeContent.items);
+      }
+    } catch (error) {
+      // The core brief still prints even if the siege plan cannot be computed.
     }
   }
 
@@ -2025,6 +2055,377 @@
     renderSmokeLoad();
   }
 
+  function renderSiegeControls() {
+    clearNode(elements.siegePresets);
+    for (const preset of siege.getSiegePresets()) {
+      const button = makeElement("button", "smoke-event-preset-button");
+      button.type = "button";
+      button.dataset.preset = preset.id;
+      button.setAttribute("aria-pressed", preset.id === activeSiegePresetId ? "true" : "false");
+      button.appendChild(makeElement("strong", null, preset.label));
+      button.appendChild(makeElement("small", null, preset.description));
+      elements.siegePresets.appendChild(button);
+    }
+    clearNode(elements.siegeFilterState);
+    for (const filterState of smokeLoad.getFilterStates()) {
+      const option = makeElement("option", null, filterState.label);
+      option.value = filterState.id;
+      elements.siegeFilterState.appendChild(option);
+    }
+    elements.siegeFilterState.value = activeSiegeFilterStateId;
+    clearNode(elements.siegeTrigger);
+    for (const trigger of siege.TRIGGER_OPTIONS) {
+      const option = makeElement("option", null, trigger.label);
+      option.value = String(trigger.fraction);
+      elements.siegeTrigger.appendChild(option);
+    }
+    elements.siegeTrigger.value = String(activeSiegeTrigger);
+  }
+
+  // The lines drawn, in a fixed order. Each one keeps its color and dash
+  // pattern whether or not the kits are being compared.
+  function siegeSeries(plan) {
+    const cr = plan.kits.cr_box;
+    const hepa = plan.kits.hepa;
+    const none = { key: "none", name: "No purifier", column: "No purifier", strategy: plan.noPurifier, entry: null };
+    const crPlan = { key: "cr", name: `${siege.unitsText(cr)}, swap plan`, column: "Swap plan", swapLabel: "swap", strategy: cr.swapPlan, entry: cr };
+    if (siegeCompareKits) {
+      return [
+        none,
+        { ...crPlan, name: `DIY CR, ${siege.unitsText(cr)}`, column: "DIY CR box", swapLabel: "CR swap" },
+        { key: "hepa", name: `Commercial HEPA, ${siege.unitsText(hepa)}`, column: "HEPA", swapLabel: "HEPA swap", strategy: hepa.swapPlan, entry: hepa }
+      ];
+    }
+    return [
+      none,
+      { key: "never", name: `${siege.unitsText(cr)}, never swapped`, column: "Never swapped", strategy: cr.neverSwapped, entry: cr },
+      crPlan
+    ];
+  }
+
+  function siegeSwapText(strategy) {
+    return strategy.swaps.length === 0
+      ? "None due"
+      : strategy.swaps.map((swap) => `Day ${swap.day}, hour ${swap.hour}`).join("; ");
+  }
+
+  function renderSiegeCards(plan) {
+    clearNode(elements.siegeCards);
+    const kits = siegeCompareKits ? [plan.kits.cr_box, plan.kits.hepa] : [plan.kits.cr_box];
+    const describe = (pick) => kits.map((entry) => (siegeCompareKits ? `${entry.kit.shortLabel} ${pick(entry.swapPlan)}` : pick(entry.swapPlan)));
+    const cards = [
+      {
+        title: "Filter-swap countdown",
+        values: describe((item) => (item.swaps.length === 0 ? "No swap due" : siege.durationText(item.swaps[0].hour))),
+        detail: kits.map((entry) => {
+          const swap = entry.swapPlan.swaps[0];
+          const prefix = siegeCompareKits ? `${entry.kit.shortLabel}: ` : "";
+          return swap
+            ? `${prefix}${prefix ? "swap" : "Swap"} on day ${swap.day} (hour ${swap.hour}). CADR jumps from ${formatNumber(swap.cadrBeforeCfm, 0)} to ${formatNumber(swap.cadrAfterCfm, 0)} CFM.`
+            : `${prefix}${prefix ? "the" : "The"} filter stays under ${formatNumber(plan.triggerFraction * 100, 0)}% loaded for all ${plan.days} days.`;
+        }).join(" ")
+      },
+      {
+        title: "Safe indoor hours",
+        values: describe((item) => `${formatNumber(item.safeHours, 1)} h`),
+        detail: `Out of ${plan.hours} hours. Without a purifier, ${formatNumber(plan.noPurifier.safeHours, 1)} h.`
+      },
+      {
+        title: "PM2.5 dose avoided",
+        values: describe((item) => `${formatNumber(item.doseAvoidedPercent, 1)}%`),
+        detail: "Less smoke breathed over the whole episode than with no purifier."
+      },
+      {
+        title: "Filter cost, this episode",
+        values: describe((item) => formatMoney(item.filterCost)),
+        detail: kits.map((entry) => (entry.swapPlan.filterSets === 0
+          ? `${entry.kit.shortLabel}: nothing to replace.`
+          : `${entry.kit.shortLabel}: ${entry.swapPlan.filterSets} filter set${entry.swapPlan.filterSets === 1 ? "" : "s"} at ${formatMoney(entry.kit.filterCost)}.`)).join(" ")
+      }
+    ];
+    for (const card of cards) {
+      const node = makeElement("article", "siege-card");
+      node.appendChild(makeElement("h3", null, card.title));
+      for (const value of card.values) {
+        node.appendChild(makeElement("strong", "siege-card-value", value));
+      }
+      node.appendChild(makeElement("span", null, card.detail));
+      elements.siegeCards.appendChild(node);
+    }
+  }
+
+  function renderSiegeLegend(plan) {
+    clearNode(elements.siegeLegend);
+    for (const series of siegeSeries(plan)) {
+      const item = makeElement("span", "siege-legend-item");
+      item.setAttribute("role", "listitem");
+      const swatch = svgElement("svg", { "class": "siege-legend-swatch", viewBox: "0 0 34 10", width: 34, height: 10, "aria-hidden": "true" });
+      swatch.appendChild(svgElement("line", { x1: 1, x2: 33, y1: 5, y2: 5, "class": `siege-line siege-line-${series.key}` }));
+      item.appendChild(swatch);
+      item.appendChild(makeElement("span", null, series.name));
+      elements.siegeLegend.appendChild(item);
+    }
+  }
+
+  function renderSiegeChart(plan) {
+    clearNode(elements.siegeChart);
+    const svg = svgElement("svg", {
+      role: "img",
+      "aria-labelledby": "siegeChartTitle siegeChartDesc",
+      preserveAspectRatio: "xMidYMid meet"
+    });
+    elements.siegeChart.appendChild(svg);
+    const { width, fitted, fontSize } = chartLayout(svg, 760);
+    const left = fitted ? 46 : 58;
+    const right = fitted ? 12 : 22;
+    const plotWidth = width - left - right;
+    // Two plots share one time axis: indoor PM2.5 on top, delivered CADR below.
+    const air = { top: 34, height: fitted ? 170 : 190 };
+    const flow = { top: air.top + air.height + 58, height: fitted ? 110 : 120 };
+    const height = flow.top + flow.height + 40;
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    const bottom = flow.top + flow.height;
+    const series = siegeSeries(plan);
+    const purifiers = series.filter((item) => item.entry);
+    const xScale = (hour) => left + (hour * plotWidth) / plan.hours;
+
+    const swapDesc = purifiers.map((item) => `${item.name}: ${item.strategy.swaps.length === 0
+      ? "no swap"
+      : item.strategy.swaps.map((swap) => `swap at hour ${swap.hour}, CADR ${formatNumber(swap.cadrBeforeCfm, 0)} to ${formatNumber(swap.cadrAfterCfm, 0)} CFM`).join(", ")}, ${formatNumber(item.strategy.safeHours, 1)} safe hours`).join(". ");
+    svg.appendChild(svgElement("title", { id: "siegeChartTitle" }, `Indoor PM2.5 and effective CADR, ${plan.preset.label}`));
+    svg.appendChild(svgElement("desc", { id: "siegeChartDesc" }, `${swapDesc}. No purifier: ${formatNumber(plan.noPurifier.safeHours, 1)} safe hours of ${plan.hours}.`));
+
+    const drawPlot = (plot, label, maxValue, step) => {
+      const yScale = (value) => plot.top + plot.height - (value * plot.height) / maxValue;
+      svg.appendChild(svgElement("text", { x: left, y: plot.top - 14, "class": "chart-title-text" }, label));
+      for (let value = 0; value <= maxValue; value += step) {
+        const y = roundTo(yScale(value), 2);
+        svg.appendChild(svgElement("line", { x1: left, x2: width - right, y1: y, y2: y, "class": "grid-line" }));
+        svg.appendChild(svgElement("text", { x: left - 7, y: y + Math.round(fontSize * 0.33), "text-anchor": "end", "class": "axis-text" }, formatNumber(value, 0)));
+      }
+      return yScale;
+    };
+    const niceStep = (maxValue) => [10, 20, 25, 50, 100, 200, 250, 500, 1000, 2500, 5000].find((step) => maxValue / step <= 4) || 10000;
+    const peak = Math.max(plan.safeLimitPm25, ...series.map((item) => item.strategy.peakPm25));
+    const airStep = niceStep(peak);
+    const airMax = Math.ceil(peak / airStep) * airStep;
+    const rated = Math.max(...purifiers.map((item) => item.entry.ratedCadrCfm));
+    const flowStep = niceStep(rated);
+    const flowMax = Math.ceil(rated / flowStep) * flowStep;
+
+    const yLimit = air.top + air.height - (plan.safeLimitPm25 * air.height) / airMax;
+    svg.appendChild(svgElement("rect", { x: left, y: yLimit, width: plotWidth, height: air.top + air.height - yLimit, "class": "siege-safe-band" }));
+    const yAir = drawPlot(air, "Indoor PM2.5, µg/m³", airMax, airStep);
+    const yFlow = drawPlot(flow, "Effective CADR, CFM", flowMax, flowStep);
+    svg.appendChild(svgElement("line", { x1: left, x2: width - right, y1: yLimit, y2: yLimit, "class": "siege-safe-line" }));
+
+    const dayStep = plan.days <= 7 ? 1 : (plan.days <= 14 ? 2 : 5);
+    for (let day = 0; day <= plan.days; day += dayStep) {
+      svg.appendChild(svgElement("text", { x: xScale(day * 24), y: bottom + 18, "text-anchor": day === plan.days ? "end" : "middle", "class": "axis-text" }, day === 0 ? "0" : String(day)));
+    }
+    svg.appendChild(svgElement("text", { x: left + plotWidth / 2, y: bottom + 35, "text-anchor": "middle", "class": "axis-text" }, "Days since the smoke arrived"));
+
+    // Swap markers sit between the curves and the plots they cross.
+    purifiers.forEach((item, row) => {
+      for (const swap of item.strategy.swaps) {
+        const x = roundTo(xScale(swap.hour), 2);
+        svg.appendChild(svgElement("line", { x1: x, x2: x, y1: air.top, y2: bottom, "class": `siege-swap-line siege-stroke-${item.key}` }));
+        // Narrow charts name the day only; the card and the table give the hour.
+        const label = `${item.swapLabel} day ${swap.day}${fitted ? "" : `, hour ${swap.hour}`}`;
+        // Bold digits run about 0.62 of the font size wide, so a label that would
+        // pass the right edge is written to the left of its marker instead.
+        const flip = x + 6 + (label.length * fontSize * 0.62) > width - right;
+        svg.appendChild(svgElement("text", {
+          x: x + (flip ? -6 : 6),
+          y: air.top + air.height + 16 + (siegeCompareKits ? (row * 15) : 0),
+          "text-anchor": flip ? "end" : "start",
+          "class": "siege-swap-label"
+        }, label));
+      }
+    });
+
+    const trace = (points, key, yScale, swaps) => {
+      const steps = [];
+      points.forEach((point, index) => {
+        const x = roundTo(xScale(point.hour), 2);
+        // A swap is instant, so the CADR line drops to its last loaded value and
+        // then rises straight up at the same hour.
+        const swap = swaps.find((entry) => entry.hour === point.hour);
+        if (swap) {
+          steps.push(`L${x},${roundTo(yScale(swap.cadrBeforeCfm), 2)}`);
+        }
+        steps.push(`${index === 0 ? "M" : "L"}${x},${roundTo(yScale(point[key]), 2)}`);
+      });
+      return steps.join(" ");
+    };
+    for (const item of series) {
+      svg.appendChild(svgElement("path", { d: trace(item.strategy.points, "indoorPm25", yAir, []), "class": `siege-line siege-line-${item.key}` }));
+    }
+    for (const item of purifiers) {
+      svg.appendChild(svgElement("path", { d: trace(item.strategy.points, "cadrCfm", yFlow, item.strategy.swaps), "class": `siege-line siege-line-${item.key}` }));
+      for (const swap of item.strategy.swaps) {
+        svg.appendChild(svgElement("circle", { cx: xScale(swap.hour), cy: yFlow(swap.cadrAfterCfm), r: 5, "class": `siege-swap-dot siege-fill-${item.key}` }));
+      }
+    }
+    svg.appendChild(svgElement("text", { x: width - right - 4, y: yLimit - 6, "text-anchor": "end", "class": "siege-safe-label" }, `safe line ${plan.safeLimitPm25}`));
+
+    const cursor = svgElement("line", { y1: air.top, y2: bottom, "class": "siege-cursor" });
+    svg.appendChild(cursor);
+    moveSiegeCursor = () => {
+      const x = roundTo(xScale(siegeHour), 2);
+      cursor.setAttribute("x1", x);
+      cursor.setAttribute("x2", x);
+    };
+    moveSiegeCursor();
+    svg.addEventListener("pointermove", (event) => {
+      const box = svg.getBoundingClientRect();
+      const hour = ((event.clientX - box.left) * (width / box.width) - left) * (plan.hours / plotWidth);
+      setSiegeHour(Math.round(hour));
+    });
+  }
+
+  function setSiegeHour(hour) {
+    if (!currentSiegePlan) {
+      return;
+    }
+    siegeHour = Math.max(0, Math.min(currentSiegePlan.hours, Number.isFinite(hour) ? hour : 0));
+    elements.siegeScrubber.value = String(siegeHour);
+    moveSiegeCursor();
+    renderSiegeReadout(currentSiegePlan);
+  }
+
+  function renderSiegeReadout(plan) {
+    const hour = siegeHour;
+    const parts = [`Day ${Math.min(plan.days, siege.dayOfHour(hour))}, hour ${hour}: outdoor ${formatPm(plan.noPurifier.points[hour].outdoorPm25)}`];
+    for (const item of siegeSeries(plan)) {
+      const point = item.strategy.points[hour];
+      parts.push(`${item.column} ${formatPm(point.indoorPm25)}${item.entry ? ` at ${formatNumber(point.cadrCfm, 0)} CFM` : ""}`);
+    }
+    const kits = siegeCompareKits ? [plan.kits.cr_box, plan.kits.hepa] : [plan.kits.cr_box];
+    for (const entry of kits) {
+      const next = siege.countdownAt(entry.swapPlan, hour);
+      const kitName = siegeCompareKits ? entry.kit.shortLabel : "Filter";
+      if (next) {
+        parts.push(next.hoursLeft === 0 ? `${kitName} swap due now` : `${kitName} swap due in ${siege.durationText(next.hoursLeft)}`);
+      } else {
+        parts.push(`${kitName} swap: ${entry.swapPlan.swaps.length === 0 ? "none due" : "no more due"}`);
+      }
+    }
+    const text = `${parts.join(". ")}.`;
+    elements.siegeReadout.textContent = text;
+    elements.siegeScrubber.setAttribute("aria-valuetext", text);
+  }
+
+  function renderSiegeTable(plan) {
+    clearNode(elements.siegeTable);
+    const series = siegeSeries(plan);
+    const table = makeElement("table", "siege-table");
+    table.appendChild(makeElement("caption", null, siegeCompareKits ? "DIY box and HEPA side by side" : "Three strategies side by side"));
+    const head = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    const corner = makeElement("th", null, "Result");
+    corner.setAttribute("scope", "col");
+    headRow.appendChild(corner);
+    for (const item of series) {
+      const cell = makeElement("th", null, item.column);
+      cell.setAttribute("scope", "col");
+      headRow.appendChild(cell);
+    }
+    head.appendChild(headRow);
+    table.appendChild(head);
+    const perHour = (value) => (value === null ? "n/a" : formatMoney(value));
+    const rows = [
+      ["Safe hours", (item) => `${formatNumber(item.strategy.safeHours, 1)} of ${plan.hours}`],
+      ["PM2.5 dose avoided", (item) => (item.entry ? `${formatNumber(item.strategy.doseAvoidedPercent, 1)}%` : "Baseline")],
+      ["Filter swaps", (item) => (item.entry ? (item.key === "never" ? "Never" : siegeSwapText(item.strategy)) : "n/a")],
+      ["Filter cost", (item) => (item.entry ? formatMoney(item.strategy.filterCost) : "n/a")],
+      ["Electricity", (item) => (item.entry ? formatMoney(item.strategy.electricityCost) : "n/a")],
+      ["Running cost per added safe hour", (item) => perHour(item.strategy.costPerAddedSafeHour)],
+      ["Price to buy the units", (item) => (item.entry ? formatMoney(item.entry.unitsPrice) : "n/a")],
+      ["Cost per added safe hour, units included", (item) => perHour(item.strategy.allInCostPerAddedSafeHour)]
+    ];
+    const body = document.createElement("tbody");
+    for (const [label, read] of rows) {
+      const row = document.createElement("tr");
+      const header = makeElement("th", null, label);
+      header.setAttribute("scope", "row");
+      row.appendChild(header);
+      for (const item of series) {
+        row.appendChild(makeElement("td", null, read(item)));
+      }
+      body.appendChild(row);
+    }
+    table.appendChild(body);
+    elements.siegeTable.appendChild(table);
+  }
+
+  function renderSiegeTakeaway(plan) {
+    const sentences = [];
+    const kits = siegeCompareKits ? [plan.kits.cr_box, plan.kits.hepa] : [plan.kits.cr_box];
+    for (const entry of kits) {
+      const gain = siege.earlySwapGain(entry);
+      if (gain !== null) {
+        sentences.push(`${entry.kit.shortLabel}: swapping early, at ${formatNumber(siege.EARLY_TRIGGER_FRACTION * 100, 0)}% loaded, costs the same ${formatMoney(entry.earlySwap.filterCost)} and keeps ${formatNumber(gain, 1)} more safe hours.`);
+      }
+    }
+    if (kits.every((entry) => entry.swapPlan.swaps.length === 0)) {
+      sentences.push(`No swap is due in these ${plan.days} days, so the swap plan matches never swapping.`);
+    }
+    if (kits.some((entry) => entry.capped)) {
+      sentences.push(`This room is too large for ${siege.MAX_UNITS} units to reach ${siege.TARGET_EACH} air changes per hour.`);
+    }
+    elements.siegeTakeaway.textContent = sentences.join(" ");
+    elements.siegeTakeaway.hidden = sentences.length === 0;
+  }
+
+  function renderSiege() {
+    elements.siegeCompareButton.setAttribute("aria-pressed", siegeCompareKits ? "true" : "false");
+    for (const button of elements.siegePresets.childNodes) {
+      button.setAttribute("aria-pressed", button.dataset.preset === activeSiegePresetId ? "true" : "false");
+    }
+    if (!currentSiegePlan) {
+      for (const node of [elements.siegeCards, elements.siegeLegend, elements.siegeChart, elements.siegeTable]) {
+        clearNode(node);
+      }
+      moveSiegeCursor = () => {};
+      elements.siegeChart.appendChild(errorNote("Siege planner paused", "Fix the planner inputs to plan filter swaps."));
+      elements.siegeReadout.textContent = "waiting for valid input";
+      elements.siegeTakeaway.textContent = "";
+      elements.siegeTakeaway.hidden = true;
+      elements.siegeNote.textContent = "waiting for valid input";
+      return;
+    }
+    const plan = currentSiegePlan;
+    elements.siegeNote.textContent = `${plan.hours} hours in your ${formatNumber(plan.room.volumeFt3, 0)} ft³ room`;
+    elements.siegeScrubber.max = String(plan.hours);
+    renderSiegeCards(plan);
+    renderSiegeLegend(plan);
+    renderSiegeChart(plan);
+    renderSiegeTable(plan);
+    renderSiegeTakeaway(plan);
+    setSiegeHour(siegeHour);
+  }
+
+  function updateSiege() {
+    try {
+      currentSiegePlan = currentResult ? siege.planSiege({
+        presetId: activeSiegePresetId,
+        filterStateId: activeSiegeFilterStateId,
+        triggerFraction: activeSiegeTrigger,
+        electricityRatePerKwh: state.input.electricityRatePerKwh,
+        room: {
+          volumeFt3: currentResult.room.volumeFt3,
+          infiltrationAch: currentResult.infiltration.ach,
+          penetrationFactor: currentResult.infiltration.penetrationFactor,
+          depositionRatePerHour: currentResult.infiltration.depositionRatePerHour
+        }
+      }) : null;
+    } catch (error) {
+      currentSiegePlan = null;
+    }
+    renderSiege();
+  }
+
   function renderMasks(result) {
     clearNode(elements.maskGrid);
     const indoorPm25 = result.end.filteredPm25;
@@ -2119,6 +2520,8 @@
     elements.smokeEventChart.appendChild(errorNote("Smoke event simulator paused", message));
     clearNode(elements.smokeEventTelemetry);
     elements.smokeEventNote.textContent = "waiting for valid input";
+    currentSiegePlan = null;
+    renderSiege();
     currentTcoComparison = null;
     clearNode(elements.tcoSummaryGrid);
     elements.tcoSummaryGrid.appendChild(errorNote("TCO comparator paused", "Fix the planner inputs to compare five-year costs."));
@@ -2144,6 +2547,9 @@
     if (currentTcoComparison) {
       renderTcoCumulativeChart(currentTcoComparison);
       renderTcoCadrChart(currentTcoComparison);
+    }
+    if (currentSiegePlan) {
+      renderSiegeChart(currentSiegePlan);
     }
   }
 
@@ -2185,6 +2591,7 @@
       updateSmokeEvent();
       updateTco();
       updateSmokeLoad();
+      updateSiege();
       renderAll();
       if (!state.activeScenario) {
         setMessage("Custom plan autosaved locally.", "success");
@@ -2477,6 +2884,41 @@
     });
   }
 
+  function bindSiegeControls() {
+    elements.siegePresets.addEventListener("click", (event) => {
+      const button = event.target.closest(".smoke-event-preset-button");
+      if (!button) {
+        return;
+      }
+      activeSiegePresetId = button.dataset.preset;
+      siegeHour = 0;
+      updateSiege();
+    });
+    elements.siegeFilterState.addEventListener("change", () => {
+      activeSiegeFilterStateId = elements.siegeFilterState.value;
+      updateSiege();
+    });
+    elements.siegeTrigger.addEventListener("change", () => {
+      activeSiegeTrigger = Number(elements.siegeTrigger.value);
+      updateSiege();
+    });
+    elements.siegeCompareButton.addEventListener("click", () => {
+      siegeCompareKits = !siegeCompareKits;
+      renderSiege();
+    });
+    elements.siegeScrubber.addEventListener("input", () => {
+      setSiegeHour(Number(elements.siegeScrubber.value));
+    });
+    elements.downloadSiegeCsvButton.addEventListener("click", () => {
+      if (!currentSiegePlan) {
+        setMessage("Fix the input problem before exporting.", "error");
+        return;
+      }
+      downloadBlob("airsafe-siege-plan.csv", "text/csv;charset=utf-8", siege.exportSiegeCsv(currentSiegePlan));
+      setMessage("Siege plan CSV downloaded.", "success");
+    });
+  }
+
   function bindThemeAndPrint() {
     elements.themeToggle.addEventListener("click", () => {
       const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
@@ -2554,6 +2996,7 @@
     renderSmokeLoadScenarioOptions();
     renderSmokeLoadFilterOptions();
     renderSmokeLoadFilterStateOptions();
+    renderSiegeControls();
     renderChecklist();
     bindSimpleControls();
     bindFleetControls();
@@ -2561,6 +3004,7 @@
     bindSmokeEventControls();
     bindTcoControls();
     bindSmokeLoadControls();
+    bindSiegeControls();
     bindExportControls();
     bindThemeAndPrint();
     bindResize();

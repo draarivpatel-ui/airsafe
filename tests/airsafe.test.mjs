@@ -13,6 +13,8 @@ const tcoPath = fileURLToPath(new URL("../src/tco_comparator.js", import.meta.ur
 const tco = require(tcoPath);
 const smokeLoadPath = fileURLToPath(new URL("../src/smoke_load_estimator.js", import.meta.url));
 const smokeLoad = require(smokeLoadPath);
+const siegePath = fileURLToPath(new URL("../src/siege_planner.js", import.meta.url));
+const siege = require(siegePath);
 const projectFile = (name) => fileURLToPath(new URL(`../${name}`, import.meta.url));
 const readProjectFile = (name) => readFileSync(projectFile(name), "utf8");
 
@@ -60,6 +62,7 @@ const requiredFiles = [
   "src/air_engine.js",
   "src/tco_comparator.js",
   "src/smoke_load_estimator.js",
+  "src/siege_planner.js",
   "src/app.js",
   "tests/airsafe.test.mjs"
 ];
@@ -87,7 +90,7 @@ test("package test script uses the built-in Node test runner", () => {
 
 test("package check script syntax-checks engine, TCO module, app, worker, and tests", () => {
   const pkg = JSON.parse(readProjectFile("package.json"));
-  for (const file of ["src/air_engine.js", "src/tco_comparator.js", "src/smoke_load_estimator.js", "src/app.js", "sw.js", "tests/airsafe.test.mjs"]) {
+  for (const file of ["src/air_engine.js", "src/tco_comparator.js", "src/smoke_load_estimator.js", "src/siege_planner.js", "src/app.js", "sw.js", "tests/airsafe.test.mjs"]) {
     assert.ok(pkg.scripts.check.includes(file), `missing ${file}`);
   }
 });
@@ -99,6 +102,7 @@ const staticFiles = [
   "src/air_engine.js",
   "src/tco_comparator.js",
   "src/smoke_load_estimator.js",
+  "src/siege_planner.js",
   "sw.js",
   "manifest.webmanifest",
   "README.md",
@@ -127,6 +131,7 @@ test("index uses classic scripts so direct file opening works", () => {
   assert.match(html, /<script src="src\/air_engine\.js"><\/script>/);
   assert.match(html, /<script src="src\/tco_comparator\.js"><\/script>/);
   assert.match(html, /<script src="src\/smoke_load_estimator\.js"><\/script>/);
+  assert.match(html, /<script src="src\/siege_planner\.js"><\/script>/);
   assert.match(html, /<script src="src\/app\.js"><\/script>/);
 });
 
@@ -146,7 +151,7 @@ test("service worker only clears this app's cache family", () => {
 
 test("service worker uses network-first updates with scoped cache and index fallbacks", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v14"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v15"/);
   assert.match(sw, /fetch\(request\)\.then/);
   assert.match(sw, /request\.mode === "navigate"/);
   assert.match(sw, /cache\.match\(request, \{ ignoreSearch: true \}\)/);
@@ -156,7 +161,7 @@ test("service worker uses network-first updates with scoped cache and index fall
   assert.match(sw, /caches\.open\(CACHE_NAME\)/);
 });
 
-for (const asset of ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/tco_comparator.js", "./src/smoke_load_estimator.js", "./src/app.js"]) {
+for (const asset of ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/tco_comparator.js", "./src/smoke_load_estimator.js", "./src/siege_planner.js", "./src/app.js"]) {
   test(`service worker pre-caches ${asset}`, () => {
     assert.ok(readProjectFile("sw.js").includes(`"${asset}"`));
   });
@@ -1132,6 +1137,7 @@ function bootApp(saved = {}, { chartWidth = 0, hash = "" } = {}) {
     AirSafeEngine: engine,
     AirSafeTCO: tco,
     AirSafeSmokeLoad: smokeLoad,
+    AirSafeSiege: siege,
     location: { protocol: "file:", hash, href: `https://airsafe.test/${hash}` },
     history: { replaceState: (a, b, url) => { historyCalls.push(url); } },
     requestAnimationFrame: (task) => task(),
@@ -1204,7 +1210,7 @@ test("activating a starter scenario updates its state in place and keeps keyboar
 
 test("rendered print brief has sections and no raw Markdown or duplicate title", () => {
   const { nodes } = bootApp();
-  assert.equal(nodes.printBrief.childNodes.length, 11);
+  assert.equal(nodes.printBrief.childNodes.length, 12);
   assert.equal(nodes.printBrief.childNodes[0].childNodes[0].textContent, "Quick answers");
   const printed = nodes.printBrief.textContent;
   assert.match(printed, /Quick answers/);
@@ -1505,16 +1511,16 @@ function fetchEvent(request) {
   return event;
 }
 
-test("service worker install pre-caches the shell into airsafe-v14 and skips waiting", async () => {
+test("service worker install pre-caches the shell into airsafe-v15 and skips waiting", async () => {
   const { handlers, calls } = bootServiceWorker();
   const event = { waitUntilCalls: [], waitUntil(promise) { this.waitUntilCalls.push(promise); } };
   handlers.install(event);
   // waitUntil is registered synchronously during dispatch.
   assert.equal(event.waitUntilCalls.length, 1);
   await event.waitUntilCalls[0];
-  assert.deepEqual(calls.open, ["airsafe-v14"]);
+  assert.deepEqual(calls.open, ["airsafe-v15"]);
   assert.equal(calls.addAll.length, 1);
-  assert.deepEqual(calls.addAll[0].assets, ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/tco_comparator.js", "./src/smoke_load_estimator.js", "./src/app.js"]);
+  assert.deepEqual(calls.addAll[0].assets, ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/tco_comparator.js", "./src/smoke_load_estimator.js", "./src/siege_planner.js", "./src/app.js"]);
   assert.equal(calls.skipWaiting, 1);
 });
 
@@ -1547,14 +1553,14 @@ test("service worker fetch registers waitUntil synchronously and it covers the c
   releasePut();
   await event.waitUntilCalls[0];
   assert.equal(writeFinished, true);
-  assert.deepEqual(calls.put, [{ cache: "airsafe-v14", key: "https://airsafe.test/styles.css" }]);
+  assert.deepEqual(calls.put, [{ cache: "airsafe-v15", key: "https://airsafe.test/styles.css" }]);
 });
 
-test("service worker offline reads stay scoped to airsafe-v14 with ignoreSearch", async () => {
+test("service worker offline reads stay scoped to airsafe-v15 with ignoreSearch", async () => {
   const { handlers, calls } = bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
     presetCaches: {
-      "airsafe-v14": { "https://airsafe.test/index.html": "cached-index" },
+      "airsafe-v15": { "https://airsafe.test/index.html": "cached-index" },
       "other-app-v1": { "https://airsafe.test/index.html": "other-app-index" }
     }
   });
@@ -1562,10 +1568,10 @@ test("service worker offline reads stay scoped to airsafe-v14 with ignoreSearch"
   handlers.fetch(event);
   assert.equal(event.waitUntilCalls.length, 1);
   // The query-string variation matches the cached shell only because ignoreSearch
-  // is set, and only inside airsafe-v14, never the other app's cache.
+  // is set, and only inside airsafe-v15, never the other app's cache.
   assert.equal(await event.respondWithPromise, "cached-index");
   assert.equal(calls.match.length, 1);
-  assert.equal(calls.match[0].cache, "airsafe-v14");
+  assert.equal(calls.match[0].cache, "airsafe-v15");
   // The options object comes from the worker realm, so compare it by value.
   assert.equal(JSON.stringify(calls.match[0].options), '{"ignoreSearch":true}');
   await event.waitUntilCalls[0];
@@ -1574,14 +1580,14 @@ test("service worker offline reads stay scoped to airsafe-v14 with ignoreSearch"
 test("service worker offline fallback serves the cached index only for navigations", async () => {
   const boot = () => bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
-    presetCaches: { "airsafe-v14": { "https://airsafe.test/index.html": "cached-index" } }
+    presetCaches: { "airsafe-v15": { "https://airsafe.test/index.html": "cached-index" } }
   });
   const nav = boot();
   const navEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/some/page", mode: "navigate" });
   nav.handlers.fetch(navEvent);
   assert.equal(await navEvent.respondWithPromise, "cached-index");
   assert.deepEqual(nav.calls.match.map((entry) => entry.key), ["https://airsafe.test/some/page", "./index.html"]);
-  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v14" && entry.options.ignoreSearch === true));
+  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v15" && entry.options.ignoreSearch === true));
   const sub = boot();
   const subEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/missing.js", mode: "same-origin" });
   sub.handlers.fetch(subEvent);
@@ -2386,13 +2392,14 @@ test("fleet CSV export requires a valid plan", () => {
   assert.throws(() => engine.exportFleetRolloutCsv({}), /fleet rollout plan/);
 });
 
-test("service worker cache name is airsafe-v14", () => {
+test("service worker cache name is airsafe-v15", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v14"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v15"/);
   assert.doesNotMatch(sw, /airsafe-v9/);
   assert.doesNotMatch(sw, /airsafe-v11/);
   assert.doesNotMatch(sw, /airsafe-v12/);
   assert.doesNotMatch(sw, /airsafe-v13/);
+  assert.doesNotMatch(sw, /airsafe-v14/);
 });
 
 test("fleet rollout handles a room with no purifiers by using the box plan", () => {
@@ -2855,7 +2862,7 @@ test("TCO module has zero innerHTML and zero Math.random", () => {
 });
 
 test("all src files have zero innerHTML and zero Math.random", () => {
-  for (const file of ["src/air_engine.js", "src/tco_comparator.js", "src/smoke_load_estimator.js", "src/app.js"]) {
+  for (const file of ["src/air_engine.js", "src/tco_comparator.js", "src/smoke_load_estimator.js", "src/siege_planner.js", "src/app.js"]) {
     const source = readProjectFile(file);
     assert.doesNotMatch(source, /innerHTML/, file);
     assert.doesNotMatch(source, /Math\.random/, file);
@@ -3453,6 +3460,7 @@ test("index.html includes the smoke-load panel and script tag", () => {
   assert.match(html, /smokeLoadChart/);
   assert.match(html, /downloadSmokeLoadCsvButton/);
   assert.match(html, /<script src="src\/smoke_load_estimator\.js"><\/script>/);
+  assert.match(html, /<script src="src\/siege_planner\.js"><\/script>/);
 });
 
 test("styles.css includes smoke-load panel styles", () => {
@@ -3805,4 +3813,342 @@ test("one-click swap preset button drives replacement scheduling end to end with
   nodes.smokeLoadFilterState.listeners.change();
   nodes.smokeLoadSwapPresetButton.listeners.click();
   assert.match(nodes.smokeLoadReplacements.textContent, /Filter replacement schedule/);
+});
+
+// ---------------------------------------------------------------------------
+// v13: multi-day siege and filter-swap countdown planner
+// ---------------------------------------------------------------------------
+
+const CLASSROOM = Object.freeze({ volumeFt3: 6480, infiltrationAch: 0.5, penetrationFactor: 0.85, depositionRatePerHour: 0.25 });
+const planFor = (overrides = {}) => siege.planSiege({ room: { ...CLASSROOM }, electricityRatePerKwh: 0.14, ...overrides });
+const everySiegePlan = () => siege.SIEGE_PRESETS.flatMap((preset) => ["fresh", "mid_season", "late_season"].map((filterStateId) => planFor({ presetId: preset.id, filterStateId })));
+
+test("siege presets run 7, 14, and 30 full days on the EPA scale", () => {
+  assert.deepEqual(siege.SIEGE_PRESETS.map((preset) => preset.outdoorPm25ByHour.length), [168, 336, 720]);
+  assert.deepEqual(siege.SIEGE_PRESETS.map((preset) => preset.label), ["7-Day Severe Smoke Siege", "14-Day Intermittent Plume", "30-Day Seasonal Haze"]);
+  for (const preset of siege.SIEGE_PRESETS) {
+    assert.ok(preset.outdoorPm25ByHour.every((value) => value > 0 && engine.pm25ToAqi(value).aqi <= 500), preset.id);
+  }
+  // The day shape averages 1, so the published daily means are true means.
+  const firstDay = siege.SIEGE_PRESETS[0].outdoorPm25ByHour.slice(0, 24);
+  assertClose(firstDay.reduce((sum, value) => sum + value, 0) / 24, 140, 0.5);
+});
+
+test("siege purifier curves are the filter-loading engine's own hourly output", () => {
+  const plan = planFor();
+  const kit = siege.KITS.cr_box;
+  const direct = smokeLoad.simulateFilterLoading({
+    outdoorPm25ByHour: siege.SIEGE_PRESETS[0].outdoorPm25ByHour,
+    roomVolumeFt3: 6480, infiltrationAch: 0.5, penetrationFactor: 0.85, depositionRatePerHour: 0.25,
+    initialIndoorPm25: null,
+    purifiers: [{ ratedCadrCfm: 401, count: 2, dustHoldingCapacityGrams: kit.dustHoldingCapacityGrams, initialLoadingFraction: 0.75 }]
+  });
+  const points = plan.kits.cr_box.swapPlan.points;
+  direct.hourly.forEach((point, hour) => {
+    assert.equal(points[hour].indoorPm25, point.indoorPm25);
+    assert.equal(points[hour].cadrCfm, point.totalEffectiveCadrCfm);
+  });
+  assert.equal(points.length, 169);
+  assert.deepEqual(plan.kits.cr_box.swapPlan.swaps.map((swap) => swap.hour), [...new Set(direct.replacementEvents.map((event) => event.hour))]);
+});
+
+test("siege room without a purifier matches the engine as CADR approaches zero", () => {
+  const plan = planFor();
+  const nearZero = smokeLoad.simulateFilterLoading({
+    outdoorPm25ByHour: siege.SIEGE_PRESETS[0].outdoorPm25ByHour,
+    roomVolumeFt3: 6480, infiltrationAch: 0.5, penetrationFactor: 0.85, depositionRatePerHour: 0.25,
+    initialIndoorPm25: null,
+    purifiers: [{ ratedCadrCfm: 1e-6, count: 1, dustHoldingCapacityGrams: 30 }]
+  });
+  nearZero.hourly.forEach((point, hour) => assertClose(plan.noPurifier.points[hour].indoorPm25, point.indoorPm25, 1e-3, `hour ${hour}`));
+});
+
+test("siege safe hours and dose agree with a fine numerical integration", () => {
+  const plan = planFor();
+  const strategy = plan.kits.cr_box.swapPlan;
+  let safe = 0;
+  let dose = 0;
+  const slices = 2000;
+  for (let hour = 0; hour < plan.hours; hour += 1) {
+    const point = strategy.points[hour];
+    const loss = 0.75 + point.each;
+    const settled = (0.5 * 0.85 * point.outdoorPm25) / loss;
+    for (let i = 0; i < slices; i += 1) {
+      const value = settled + (point.indoorPm25 - settled) * Math.exp(-loss * ((i + 0.5) / slices));
+      dose += value / slices;
+      safe += value <= 35.4 ? 1 / slices : 0;
+    }
+  }
+  assertClose(strategy.safeHours, safe, 0.1);
+  assertClose(strategy.dose, dose, 0.2);
+});
+
+test("siege default plan reports the exact published numbers", () => {
+  const plan = planFor();
+  const { cr_box: cr, hepa } = plan.kits;
+  assert.equal(plan.noPurifier.safeHours, 0);
+  assert.deepEqual([cr.count, cr.ratedCadrCfm, hepa.count, hepa.ratedCadrCfm], [2, 802, 2, 900]);
+  assert.deepEqual([cr.neverSwapped.safeHours, cr.neverSwapped.doseAvoidedPercent], [91.2, 68.4]);
+  assert.deepEqual([cr.swapPlan.safeHours, cr.swapPlan.doseAvoidedPercent, cr.swapPlan.filterCost], [97.5, 72.3, 80]);
+  assert.deepEqual(cr.swapPlan.swaps.map((swap) => [swap.hour, swap.day, swap.filterSets]), [[133, 6, 2]]);
+  assert.deepEqual([hepa.swapPlan.safeHours, hepa.swapPlan.doseAvoidedPercent, hepa.swapPlan.filterCost], [114.4, 72.1, 0]);
+});
+
+test("siege swap restores rated CADR in one step and CADR only falls between swaps", () => {
+  for (const presetId of siege.SIEGE_PRESETS.map((preset) => preset.id)) {
+    const entry = planFor({ presetId }).kits.cr_box;
+    const { points, swaps } = entry.swapPlan;
+    assert.ok(swaps.length >= 1, `${presetId} swaps with a late-season filter`);
+    for (const swap of swaps) {
+      assert.ok(swap.loadingFraction >= 0.8);
+      assert.ok(swap.cadrBeforeCfm <= entry.ratedCadrCfm * 0.2 + 0.2);
+      assert.equal(swap.cadrAfterCfm, entry.ratedCadrCfm);
+      assert.equal(points[swap.hour].cadrCfm, entry.ratedCadrCfm);
+    }
+    const swapHours = new Set(swaps.map((swap) => swap.hour));
+    for (let hour = 1; hour < points.length; hour += 1) {
+      if (!swapHours.has(hour)) {
+        assert.ok(points[hour].cadrCfm <= points[hour - 1].cadrCfm, `${presetId} hour ${hour}`);
+      }
+    }
+  }
+});
+
+test("siege never-swapped filters never recover and protection is ordered in every plan", () => {
+  for (const plan of everySiegePlan()) {
+    for (const entry of Object.values(plan.kits)) {
+      assert.equal(entry.neverSwapped.swaps.length, 0);
+      assert.equal(entry.neverSwapped.filterCost, 0);
+      for (let hour = 1; hour <= plan.hours; hour += 1) {
+        assert.ok(entry.neverSwapped.points[hour].cadrCfm <= entry.neverSwapped.points[hour - 1].cadrCfm);
+      }
+      assert.ok(entry.swapPlan.dose <= entry.neverSwapped.dose + 0.1);
+      assert.ok(entry.neverSwapped.dose < plan.noPurifier.dose);
+      assert.ok(entry.swapPlan.safeHours >= entry.neverSwapped.safeHours);
+      assert.ok(entry.neverSwapped.safeHours >= plan.noPurifier.safeHours);
+      assert.ok(entry.swapPlan.safeHours <= plan.hours);
+    }
+  }
+});
+
+test("siege protection falls as the starting filter gets older and the room gets leakier", () => {
+  for (const kitId of siege.KIT_IDS) {
+    const byState = ["fresh", "mid_season", "late_season"].map((filterStateId) => planFor({ filterStateId }).kits[kitId].neverSwapped.dose);
+    assert.ok(byState[0] < byState[1] && byState[1] < byState[2]);
+    const tight = planFor().kits[kitId].neverSwapped;
+    const leaky = planFor({ room: { ...CLASSROOM, infiltrationAch: 1 } }).kits[kitId].neverSwapped;
+    assert.ok(leaky.dose > tight.dose && leaky.safeHours < tight.safeHours);
+  }
+});
+
+test("siege fresh filters honestly need no swap and cost nothing", () => {
+  for (const preset of siege.SIEGE_PRESETS) {
+    const plan = planFor({ presetId: preset.id, filterStateId: "fresh" });
+    for (const entry of Object.values(plan.kits)) {
+      assert.equal(entry.swapPlan.swaps.length, 0);
+      assert.equal(entry.swapPlan.filterCost, 0);
+      assert.equal(entry.swapPlan.dose, entry.neverSwapped.dose);
+      assert.equal(siege.countdownAt(entry.swapPlan, 0), null);
+      assert.equal(siege.earlySwapGain(entry), null);
+    }
+  }
+});
+
+test("siege early swap costs the same and keeps more safe hours in the default episode", () => {
+  const entry = planFor().kits.cr_box;
+  assert.equal(entry.earlySwap.filterCost, entry.swapPlan.filterCost);
+  assertClose(siege.earlySwapGain(entry), entry.earlySwap.safeHours - entry.swapPlan.safeHours, 0.051);
+  assert.ok(siege.earlySwapGain(entry) > 50);
+  assert.equal(siege.earlySwapGain(planFor({ triggerFraction: 0.5 }).kits.cr_box), null);
+});
+
+test("siege costs follow the planner presets and cost per safe hour is honest about purchases", () => {
+  const plan = planFor({ room: { ...CLASSROOM, infiltrationAch: 1 } });
+  for (const [kitId, presetId] of [["cr_box", "corsi_rosenthal"], ["hepa", "commercial_classroom"]]) {
+    const entry = plan.kits[kitId];
+    const preset = engine.CLEANER_PRESETS[presetId];
+    const item = entry.swapPlan;
+    assert.equal(item.filterCost, item.swaps.length * entry.count * preset.replacementFilterCost);
+    assert.equal(entry.unitsPrice, entry.count * preset.upfrontCost);
+    assertClose(item.electricityCost, (entry.kit.watts * entry.count * 168 * 0.14) / 1000, 0.006);
+    assertClose(item.costPerAddedSafeHour, item.runningCost / item.addedSafeHours, 0.02);
+    assertClose(item.allInCostPerAddedSafeHour, (item.runningCost + entry.unitsPrice) / item.addedSafeHours, 0.1);
+  }
+  assert.equal(plan.noPurifier.costPerAddedSafeHour, null);
+  assert.equal(siege.KITS.cr_box.cadrCfm, engine.CR_BOX_MEASURED_SMOKE_CFM);
+});
+
+test("siege countdown runs down to the swap and then reports the next one", () => {
+  const strategy = { swaps: [{ hour: 50, day: 3 }, { hour: 90, day: 4 }] };
+  assert.equal(siege.countdownAt(strategy, 0).hoursLeft, 50);
+  assert.equal(siege.countdownAt(strategy, 50).hoursLeft, 0);
+  assert.equal(siege.countdownAt(strategy, 51).hoursLeft, 39);
+  assert.equal(siege.countdownAt(strategy, 91), null);
+  assert.deepEqual([5, 24, 53].map(siege.durationText), ["5 h", "1 d", "2 d 5 h"]);
+});
+
+test("siege unit counts reach 5 air changes per hour and stop at the planner's cap", () => {
+  for (const kitId of siege.KIT_IDS) {
+    const { count, capped } = siege.unitsForRoom(kitId, 6480);
+    assert.equal(capped, false);
+    assert.ok((count * siege.KITS[kitId].cadrCfm * 60) / 6480 >= 5);
+    assert.ok(((count - 1) * siege.KITS[kitId].cadrCfm * 60) / 6480 < 5);
+    assert.deepEqual(siege.unitsForRoom(kitId, 1e9), { count: siege.MAX_UNITS, capped: true });
+  }
+});
+
+test("siege planning is deterministic, leaves its input alone, and exposes frozen presets", () => {
+  const options = { presetId: "intermittent-14d", room: { ...CLASSROOM }, electricityRatePerKwh: 0.14 };
+  const before = JSON.stringify(options);
+  const engineDefaults = JSON.stringify(engine.defaultInput());
+  const timelines = JSON.stringify(smokeLoad.SMOKE_LOAD_SCENARIOS);
+  const first = siege.planSiege(options);
+  assert.deepEqual(siege.planSiege(options), first);
+  assert.equal(JSON.stringify(options), before);
+  assert.equal(JSON.stringify(engine.defaultInput()), engineDefaults);
+  assert.equal(JSON.stringify(smokeLoad.SMOKE_LOAD_SCENARIOS), timelines);
+  assert.ok(Object.isFrozen(siege.SIEGE_PRESETS[0].outdoorPm25ByHour) && Object.isFrozen(siege.KITS.hepa));
+  first.kits.cr_box.kit.filterCost = 0;
+  assert.equal(siege.KITS.cr_box.filterCost, 40);
+});
+
+test("siege planner rejects bad input instead of guessing", () => {
+  assert.throws(() => siege.planSiege(null), /room is required/);
+  assert.throws(() => planFor({ presetId: "nope" }), /Unknown smoke siege/);
+  assert.throws(() => planFor({ filterStateId: "nope" }), /Unknown filter state/);
+  assert.throws(() => planFor({ triggerFraction: 1 }), /Swap trigger/);
+  assert.throws(() => planFor({ room: { ...CLASSROOM, volumeFt3: NaN } }), /Room volume/);
+  assert.throws(() => siege.exportSiegeCsv(null), /required/);
+  assert.throws(() => siege.siegePrintContent(null), /required/);
+});
+
+test("siege CSV has one row per hour and the strategy summary", () => {
+  const plan = planFor();
+  const lines = siege.exportSiegeCsv(plan).trimEnd().split("\n");
+  assert.equal(lines.length, 1 + 168 + 1 + 1 + 5);
+  assert.ok(lines.slice(0, 169).every((line) => line.split(",").length === 12));
+  assert.ok(lines.slice(170).every((line) => line.replace(/"[^"]*"/g, "x").split(",").length === 9));
+  assert.match(lines[lines.length - 3], /swap plan",2,97\.5,72\.3,133,80,/);
+});
+
+test("siege panel boots with presets, cards, both plots, a table, and the modeling note", () => {
+  const { nodes } = bootApp();
+  assert.deepEqual(nodes.siegePresets.childNodes.map((button) => button.attributes["aria-pressed"]), ["true", "false", "false"]);
+  assert.match(nodes.siegeCards.textContent, /5 d 13 h/);
+  assert.match(nodes.siegeCards.textContent, /97\.5 h/);
+  assert.match(nodes.siegeCards.textContent, /72\.3%/);
+  assert.match(nodes.siegeCards.textContent, /\$80\.00/);
+  assert.match(nodes.siegeTakeaway.textContent, /swapping early, at 50% loaded, costs the same \$80\.00/);
+  assert.deepEqual(chartText(chartSvg(nodes, "siegeChart"), "siege-swap-label"), ["swap day 6, hour 133"]);
+  assert.deepEqual(chartText(chartSvg(nodes, "siegeChart"), "chart-title-text"), ["Indoor PM2.5, µg/m³", "Effective CADR, CFM"]);
+  const html = readProjectFile("index.html");
+  assert.match(html, /not a certified room monitor/);
+  assert.match(html, /one well-mixed zone/);
+  assert.match(html, /CADR falls in a straight line as dust fills the filter/);
+});
+
+test("siege chart draws the CADR recovery as a vertical rise at the swap hour", () => {
+  const { nodes } = bootApp();
+  const paths = chartSvg(nodes, "siegeChart").childNodes.filter((node) => node.tag === "path" && node.attributes.class === "siege-line siege-line-cr");
+  assert.equal(paths.length, 2);
+  const steps = paths[1].attributes.d.split(" ").map((step) => step.slice(1).split(",").map(Number));
+  assert.equal(steps.length, 170);
+  assert.equal(steps[133][0], steps[134][0]);
+  assert.ok(steps[133][1] - steps[134][1] > 60, "the line rises at one x position");
+});
+
+test("siege comparison toggle swaps in HEPA and back, on the timeline and in the table", () => {
+  const { nodes } = bootApp();
+  const lineClasses = () => [...new Set(chartSvg(nodes, "siegeChart").childNodes.filter((node) => node.tag === "path").map((node) => node.attributes.class.split("line-")[1]))];
+  assert.equal(nodes.siegeCompareButton.attributes["aria-pressed"], "false");
+  assert.deepEqual(lineClasses(), ["none", "never", "cr"]);
+  nodes.siegeCompareButton.listeners.click();
+  assert.equal(nodes.siegeCompareButton.attributes["aria-pressed"], "true");
+  assert.deepEqual(lineClasses(), ["none", "cr", "hepa"]);
+  assert.match(nodes.siegeTable.textContent, /Running cost per added safe hour/);
+  assert.match(nodes.siegeTable.textContent, /units included/);
+  assert.match(nodes.siegeTable.textContent, /\$900\.00/);
+  assert.match(nodes.siegeCards.textContent, /HEPA: the filter stays under 80% loaded/);
+  nodes.siegeCompareButton.listeners.click();
+  assert.deepEqual(lineClasses(), ["none", "never", "cr"]);
+});
+
+test("siege presets, filter state, trigger, and scrubber all drive the panel", () => {
+  const { nodes, resize } = bootApp();
+  nodes.siegeScrubber.value = "133";
+  nodes.siegeScrubber.listeners.input();
+  assert.match(nodes.siegeReadout.textContent, /Day 6, hour 133.*Filter swap due now/);
+  assert.equal(nodes.siegeScrubber.attributes["aria-valuetext"], nodes.siegeReadout.textContent);
+  nodes.siegePresets.listeners.click({ target: { closest: () => ({ dataset: { preset: "haze-30d" } }) } });
+  assert.deepEqual(nodes.siegePresets.childNodes.map((button) => button.attributes["aria-pressed"]), ["false", "false", "true"]);
+  assert.equal(nodes.siegeScrubber.max, "720");
+  assert.match(nodes.siegeReadout.textContent, /^Day 1, hour 0/);
+  nodes.siegeScrubber.value = "720";
+  nodes.siegeScrubber.listeners.input();
+  assert.match(nodes.siegeReadout.textContent, /^Day 30, hour 720/);
+  nodes.siegeTrigger.value = "0.5";
+  nodes.siegeTrigger.listeners.change();
+  assert.match(nodes.siegeCards.textContent, /Swap on day 1 \(hour 1\)/);
+  nodes.siegeFilterState.value = "fresh";
+  nodes.siegeFilterState.listeners.change();
+  assert.match(nodes.siegeCards.textContent, /No swap due/);
+  assert.match(nodes.siegeTakeaway.textContent, /No swap is due in these 30 days/);
+  resize(360);
+  assert.equal(chartSvg(nodes, "siegeChart").attributes.viewBox.split(" ")[2], "360");
+  // A narrow chart shortens the swap label and puts it on the side with room.
+  nodes.siegeFilterState.value = "late_season";
+  nodes.siegeFilterState.listeners.change();
+  nodes.siegeTrigger.value = "0.8";
+  nodes.siegeTrigger.listeners.change();
+  nodes.siegeCompareButton.listeners.click();
+  const label = chartSvg(nodes, "siegeChart").childNodes.find((node) => node.attributes.class === "siege-swap-label");
+  assert.equal(label.textContent, "CR swap day 16");
+  assert.equal(label.attributes["text-anchor"], "start");
+  resize(300);
+  assert.equal(chartSvg(nodes, "siegeChart").childNodes.find((node) => node.attributes.class === "siege-swap-label").attributes["text-anchor"], "end");
+});
+
+test("siege panel pauses on invalid input and recovers without touching saved state", () => {
+  const { nodes, store } = bootApp();
+  const saved = JSON.parse(store.get("airsafe-state-v2"));
+  nodes.siegeCompareButton.listeners.click();
+  assert.deepEqual(JSON.parse(store.get("airsafe-state-v2")), saved);
+  const invalid = bootApp({ "airsafe-state-v2": JSON.stringify({ broken: true }) });
+  assert.match(invalid.nodes.siegeCards.textContent, /Safe indoor hours/);
+  assert.match(readProjectFile("src/app.js"), /currentSiegePlan = null;\s+renderSiege\(\);/);
+});
+
+test("siege controls are labeled and its colors meet WCAG AA in both themes", () => {
+  const html = readProjectFile("index.html");
+  for (const id of ["siegeFilterState", "siegeTrigger", "siegeScrubber"]) {
+    assert.match(html, new RegExp(`<label[^>]+for="${id}"`));
+  }
+  assert.match(html, /id="siegeCompareButton" aria-pressed="false"/);
+  assert.match(html, /id="siegePresets" role="group" aria-label=/);
+  const css = readProjectFile("styles.css");
+  const values = (name) => [...css.matchAll(new RegExp(`--siege-${name}: (#[0-9a-f]{6})`, "g"))].map((match) => match[1]);
+  for (const name of ["none", "never", "cr", "hepa"]) {
+    const [light, dark] = values(name);
+    assert.ok(contrastRatio(light, "#ffffff") >= 4.5, `${name} light`);
+    assert.ok(contrastRatio(dark, "#152625") >= 4.5, `${name} dark`);
+  }
+});
+
+test("siege print summary is short and states the swap day, the cost, and the model limit", () => {
+  const content = siege.siegePrintContent(planFor());
+  assert.equal(content.items.length, 4);
+  assert.match(content.items[1], /2 boxes: swap at day 6 \(hour 133\), filters \$80, 97\.5 of 168 hours/);
+  assert.match(content.items[2], /no swap due, filters \$0/);
+  assert.match(content.items[3], /not a certified room monitor/);
+  const { nodes } = bootApp();
+  assert.match(nodes.printBrief.textContent, /Filter-swap plan: 7-Day Severe Smoke Siege/);
+});
+
+test("README and submission pack state the direction-of-AI disclosure and the current cache", () => {
+  for (const file of ["README.md", "DEVPOST_SUBMISSION_PACK.md"]) {
+    const text = readProjectFile(file);
+    assert.ok(text.includes("AI coding tools wrote most of the code and tests under Aariv's direction."), file);
+    assert.ok(text.includes("airsafe-v15"), file);
+    assert.ok(!text.includes("airsafe-v14"), file);
+  }
 });

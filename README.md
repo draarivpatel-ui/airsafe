@@ -21,6 +21,7 @@ It runs as plain HTML, CSS, and JavaScript with zero npm dependencies, zero exte
 - Simulates a full 24-hour smoke event with four realistic presets (Wildfire Plume Surge, Overnight Inversion Trap, Rush-Hour Traffic Corridor, Extreme Smoke Day). Uses exact closed-form exponential step integration of the same mass-balance ODE across 24 hourly steps, comparing outdoor PM2.5, indoor PM2.5 with windows closed only, and indoor PM2.5 with the active filtration plan. Renders a pure-DOM SVG curve chart with EPA Good (9.0) and Unhealthy (55.5) threshold guides, an interactive hour scrubber with keyboard support and an aria-live readout, and three live telemetry cards: peak indoor PM2.5 avoided, 24-hour cumulative exposure avoided in µg·h/m³ and percent, and time to return below 9.0 µg/m³ after the plume subsides (honestly showing "Stays above 9.0" when it does not clear). Exports an OWASP-safe CSV of the full timeline and includes a concise summary in the print card.
 - Compares three clean-air options over a 5-year horizon in a deterministic Total Cost of Ownership (TCO) and noise-vs-CADR comparator: Commercial True HEPA, DIY Corsi-Rosenthal MERV-13 Box, and HVAC MERV-13 Upgrade. Computes exact upfront cost, replacement filter cadence (normal versus accelerated wildfire-smoke season), electricity draw from watts times hours times kWh rate, exact CADR delivery, cost per 100 CFM, and annual CADR per dollar. Includes four clickable scenario presets (Standard Classroom, Smoke-Season Family Room, Quiet Bedroom Night Mode, Tight Budget Starter), honest acoustic dBA trade-off disclosure beside every figure, pure-DOM SVG cumulative-cost and annual-CADR-per-dollar charts, OWASP-safe CSV export, and a beforeprint summary. All figures are planning assumptions, not vendor quotes or lab measurements.
 - Models filter dust loading during smoke events (v11, extended in v13). Couples the same well-mixed mass-balance ODE to a filter dust-loading model across timelines from 24 hours to a full 90-day smoke season. Tracks cumulative particle mass captured by each filter, computes delivered CADR degradation as filters load, reports the lowest eACH during the event, determines the minimum purifier count that holds the 5 eACH target with degradation, and schedules exact filter replacement times when loading crosses the threshold. Includes six smoke timeline presets (24h, 48h, 72h, 7-day, 30-day season, 90-day season), four filter type presets (compact, MERV-13 1 inch, MERV-13 4 inch, True HEPA H13), a filter-state selector (fresh, mid-season, late-season) for filters already part-way through their life, a pure-DOM SVG CADR degradation chart with rated-CADR reference line and replacement markers, OWASP-safe CSV export of the full timeline, and a beforeprint summary. Shipped workflows genuinely cross the replacement threshold (a late-season compact filter during a 7-day wave, the default CR filter late-season over a 30-day season, or the default CR filter mid-season over a 90-day season; with the default MERV-13 1 inch filter no single control change is enough, so a one-click preset button loads the verified 30-day season plus late-season filter combination), while fresh filters at UI defaults honestly report that no swap is needed on every shipped timeline. Dust holding capacities and the linear degradation curve are planning assumptions, not lab measurements.
+- Plans filter swaps through a multi-day smoke siege. Three presets (7-Day Severe Smoke Siege, 14-Day Intermittent Plume, 30-Day Seasonal Haze) run through the filter-loading engine for the active room and compare no purifier, a filter that is never swapped, and a scheduled swap plan. One timeline shows indoor PM2.5 above effective CADR, marks each swap hour, and draws the jump back to full CADR. The panel counts down to the next swap and reports safe indoor hours (at or below 35.4 µg/m³), PM2.5 dose avoided, and filter cost. One click compares DIY Corsi-Rosenthal boxes with commercial HEPA units, including swap cadence and cost per added safe hour with and without buying the units. It also says when swapping earlier would keep more safe hours for the same filter cost, and says plainly when no swap is due. Exports a CSV and adds a short print summary.
 - Includes a step-by-step Corsi-Rosenthal box shopping, assembly, cardboard shroud, and fan-safety checklist.
 - Estimates effective inhaled PM2.5 and equivalent AQI for no mask, cloth, surgical, well-fitted KN95, and fit-tested N95 masks.
 - Exports a CSV time series, CSV commercial-versus-DIY cost comparison, CSV multi-room fleet rollout budget, Markdown action brief, and strictly validated JSON backup.
@@ -40,7 +41,7 @@ For local HTTP opening, run any simple static server in this folder. One zero-de
 python3 -m http.server 8765 --bind 127.0.0.1
 ```
 
-Then open the local server address shown by Python. When served over HTTP, `sw.js` caches the app shell in the versioned `airsafe-v14` cache for repeat offline visits, reading and writing only that named cache.
+Then open the local server address shown by Python. When served over HTTP, `sw.js` caches the app shell in the versioned `airsafe-v15` cache for repeat offline visits, reading and writing only that named cache.
 
 ## Testing
 
@@ -60,7 +61,7 @@ Syntax checks:
 npm run check
 ```
 
-The tests use only the built-in Node test runner. There are no dependencies to install. The suite currently runs 285 tests, all passing, and `npm run check` syntax-checks all 6 JavaScript files (engine, TCO comparator, smoke-load estimator, app, service worker, and tests).
+The tests use only the built-in Node test runner. There are no dependencies to install. The suite currently runs 311 tests, all passing, and `npm run check` syntax-checks all 7 JavaScript files (engine, TCO comparator, smoke-load estimator, siege planner, app, service worker, and tests).
 
 ## Model summary
 
@@ -114,6 +115,24 @@ The minimum purifier count search runs a deterministic incremental trial from 1 
 
 Dust holding capacities (15 g for compact filters, 30 g for MERV-13 1 inch, 90 g for MERV-13 4 inch, 60 g for True HEPA H13) and the linear CADR degradation curve are smoke-adjusted planning assumptions, not lab measurements. Lab DHC ratings (ASHRAE Standard 52.2) use standardized test dust; fine, sticky wildfire smoke particles blind filter media at the surface far faster, and public-health guidance during smoke events advises replacing filters every few weeks instead of the normal multi-month interval. Real filter life varies with particle size distribution, humidity, fan curve, and media area. A filter can only capture what infiltrates, so a fresh filter in a well-filtered room honestly reports no swap within a short window; replacement scheduling fires for longer horizons (30-day and 90-day smoke seasons) or for filters that are already part-way through their life (the mid-season and late-season filter states).
 
+### Multi-day siege and filter-swap planner (v13)
+
+The siege planner adds no new physics. Both purifier strategies are run by the filter-loading estimator above. "Never swapped" sets the swap trigger to 100 percent, which the linear curve only approaches. The room without a purifier uses the same closed-form hourly step with zero CADR. Inside each hour the indoor curve only rises or only falls, so the moment it crosses 35.4 µg/m³ is solved with a logarithm instead of read off hourly points, and the dose uses the same integral as the 24-hour simulator.
+
+Unit counts are the fewest that reach 5 eACH with fresh filters, up to 20. Boxes use the 401 CFM the EPA measured in smoke, and HEPA units use the 450 CFM classroom preset. Every unit runs 24 hours a day, and all units of one kind load together, so they are swapped together.
+
+Results for the default classroom (6,480 ft³, average leakage) with late-season filters and the 80 percent trigger, for 2 boxes and 2 HEPA units:
+
+| Episode | Safe hours, no purifier | Box, never swapped | Box, swap plan | Box swap | HEPA, swap plan |
+| --- | --- | --- | --- | --- | --- |
+| 7-day siege, 168 h | 0 | 91.2 | 97.5 | hour 133, `$80` | 114.4, no swap due |
+| 14-day plume, 336 h | 118.4 | 289.4 | 304.3 | hour 258, `$80` | 311, no swap due |
+| 30-day haze, 720 h | 251.6 | 720 | 720 | hour 379, `$80` | 720, no swap due |
+
+In the 7-day siege, swapping at 50 percent loaded instead of 80 percent costs the same `$80` and keeps 69.9 more safe hours, because the fresh filters are in place before the worst smoke. With fresh filters at the start, no swap is due in any of the three episodes for this room.
+
+The box and HEPA comparison depends on the assumed dust capacity: 30 g for a box's whole set of four filters, the estimator's figure for one purifier, and 60 g per HEPA unit. If each of the four filters held 30 g, a box would go about four times longer between swaps. "Safe" here means at or below 35.4 µg/m³, the top of the EPA Moderate range, applied hour by hour. The EPA defines that range for 24-hour averages, and sensitive people can still react below it. This is a planning estimate for one well-mixed zone, not a certified room monitor.
+
 ## Built-in purifier assumptions
 
 The commercial presets are planning examples, not endorsements:
@@ -149,6 +168,7 @@ Electricity and runtime can be changed in the interface or the JSON backup. Cust
 | Filter-loading DHC: compact 15 g, MERV-13 1 inch 30 g, MERV-13 4 inch 90 g, True HEPA H13 60 g | Smoke-adjusted planning assumptions for dust holding capacity by filter class. Lab ratings (ASHRAE 52.2) use test dust; fine smoke particles surface-load media far faster, and smoke-event guidance advises replacement every few weeks. Real DHC varies with media area, pleat depth, and particle size distribution. |
 | Filter-loading filter states: fresh 0%, mid-season 50%, late-season 75% initial loading | Planning assumptions for filters already part-way through their life when the modeled window begins. Pre-loaded filters start with proportionally reduced CADR. |
 | Filter-loading timelines: 24h, 48h, 72h, 7-day, 30-day season (720 h), 90-day season (2160 h) | Planning patterns. Season timelines repeat 7-day smoke waves with clean breaks; they are deterministic patterns, not forecasts. |
+| Siege timelines: 7, 14, and 30 days | Planning patterns, not forecasts. Each day repeats one shape that averages 1, scaled to a daily mean PM2.5 between 12 and 255 µg/m³. |
 | Filter-loading particle mass multiplier 2.0 | Planning assumption within the published 1.5 to 3 times range for total suspended particle mass versus PM2.5 during wildfire smoke, because filters capture all particle sizes, not just PM2.5. |
 | Filter-loading linear CADR degradation | Simplification of the real pressure-drop curve. Delivered CADR falls in proportion to the fraction of dust holding capacity used. Real degradation is nonlinear and depends on the fan curve. |
 
@@ -166,4 +186,4 @@ AirSafe is an educational planning tool. It does not measure indoor air, diagnos
 
 ## AI disclosure
 
-Built with AI-assisted coding and design tools; all equations, exports, offline behavior, and tests were implemented and verified locally. AI tools wrote most of the code, tests, and text, including this README, and an AI tool checked the sources above. AirSafe itself uses no AI when it runs. This project has no test of its estimates against an air monitor in a real classroom.
+AI coding tools wrote most of the code and tests under Aariv's direction. Built with AI-assisted coding and design tools; all equations, exports, offline behavior, and tests were implemented and verified locally. AI tools also wrote most of the text, including this README, and an AI tool checked the sources above. AirSafe itself uses no AI when it runs. This project has no test of its estimates against an air monitor in a real classroom.

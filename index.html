@@ -226,6 +226,33 @@
           </div>
         </section>
 
+        <section class="panel siege-panel" aria-labelledby="siege-heading">
+          <div class="panel-heading">
+            <h2 id="siege-heading">Multi-Day Wildfire Siege and Filter-Swap Countdown Planner</h2>
+            <span class="chart-note" id="siegeNote">-</span>
+          </div>
+          <div class="smoke-event-presets siege-presets" id="siegePresets" role="group" aria-label="Smoke siege length"></div>
+          <div class="siege-controls">
+            <label class="field" for="siegeFilterState"><span>Filter when the smoke arrives</span><select id="siegeFilterState"></select></label>
+            <label class="field" for="siegeTrigger"><span>Swap the filter when it is</span><select id="siegeTrigger"></select></label>
+            <button class="button button-secondary siege-compare-button" type="button" id="siegeCompareButton" aria-pressed="false">Compare DIY Corsi-Rosenthal Box vs Commercial HEPA</button>
+          </div>
+          <div class="siege-cards" id="siegeCards" aria-live="polite"></div>
+          <div class="siege-legend" id="siegeLegend" role="list" aria-label="Lines on the siege timeline"></div>
+          <div class="chart-wrap siege-chart" id="siegeChart"></div>
+          <div class="smoke-event-scrubber-row siege-scrubber-row">
+            <label class="smoke-event-scrubber-label" for="siegeScrubber">Hour</label>
+            <input type="range" id="siegeScrubber" class="smoke-event-scrubber" min="0" max="168" step="1" value="0" aria-describedby="siegeReadout">
+          </div>
+          <output class="siege-readout" id="siegeReadout" for="siegeScrubber" aria-live="polite">Hour 0</output>
+          <div class="siege-table-wrap" id="siegeTable"></div>
+          <p class="siege-takeaway" id="siegeTakeaway"></p>
+          <p class="siege-model-note" id="siegeModelNote">Planning model, not a certified room monitor. It treats the room as one well-mixed zone, runs every unit 24 hours a day, and assumes CADR falls in a straight line as dust fills the filter. Capacity is assumed at 30 g for a box's set of four filters and 60 g per HEPA unit. Real filters can last longer or shorter, so check them by eye. Safe hours means PM2.5 at or below 35.4 µg/m³, the top of the EPA Moderate range, applied hour by hour. Sensitive people can still react below it.</p>
+          <div class="siege-actions">
+            <button class="button button-secondary" type="button" id="downloadSiegeCsvButton">CSV siege plan</button>
+          </div>
+        </section>
+
         <section class="panel economics-panel" aria-labelledby="economics-heading">
           <div class="panel-heading">
             <h2 id="economics-heading">Five year cost per 100 CFM</h2>
@@ -343,6 +370,7 @@
   <script src="src/air_engine.js"></script>
   <script src="src/tco_comparator.js"></script>
   <script src="src/smoke_load_estimator.js"></script>
+  <script src="src/siege_planner.js"></script>
   <script src="src/app.js"></script>
 </body>
 </html>

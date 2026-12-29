@@ -42,15 +42,17 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 
 7. **Smoke Event Filter-Loading and Replacement Estimator (v11, extended in v13)**: Couples the same well-mixed mass-balance ODE to a filter dust-loading model across timelines from 24 hours to a full 90-day smoke season. Tracks cumulative particle mass captured by each filter in grams, computes delivered CADR degradation as filters load (linear degradation model), reports the lowest eACH during the event, determines the minimum purifier count that holds the 5 eACH target with degradation and mid-event swaps, and schedules exact filter replacement times when loading crosses the 80 percent threshold. Six smoke timeline presets (24h Plume Surge, 48h Extreme Smoke, 72h Smoke Siege, 7-Day Smoke Wave, 30-Day Smoke Season at 720 h, 90-Day Smoke Season at 2160 h; season timelines repeat 7-day waves with clean breaks as deterministic planning patterns, not forecasts). Four filter type presets with smoke-adjusted dust holding capacities (compact 15 g, MERV-13 1 inch 30 g, MERV-13 4 inch 90 g, True HEPA H13 60 g; lab ASHRAE 52.2 ratings use test dust, while fine smoke particles surface-load media far faster, and smoke-event guidance advises replacement every few weeks). A filter-state selector (fresh 0%, mid-season 50%, late-season 75% initial loading) models filters already part-way through their life. Shipped workflows genuinely cross the replacement threshold (a late-season compact filter during a 7-day wave, the default CR filter late-season over a 30-day season, the default CR filter mid-season over a 90-day season), while fresh filters at UI defaults honestly report no swap on every shipped timeline. With the default MERV-13 1 inch filter no single control change alone fires a swap, so a one-click preset button (30-Day Season + Late-Season Filter) loads a verified swap-triggering combination and a judge sees a real replacement marker and effective CADR drop in one click. Particle mass multiplier (default 2.0) accounts for total suspended particles versus PM2.5 alone. Pure-DOM SVG CADR degradation chart with rated-CADR reference line and replacement event markers. OWASP-safe CSV export of the full hourly timeline with per-unit loading columns. Beforeprint summary. All dust holding capacities and degradation curves are planning assumptions, not lab measurements.
 
-8. **PM2.5 and AQI Converter**: Bidirectional conversion using the revised 2024 US EPA piecewise-linear PM2.5 breakpoints, including the May 2024 Good threshold of 9.0 ug/m3. Beyond-scale disclosure for AQI values above 500.
+8. **Multi-Day Wildfire Siege and Filter-Swap Countdown Planner (v13)**: Runs the filter-loading engine over a 7-day severe siege, a 14-day intermittent plume, or a 30-day seasonal haze for the active room, and compares no purifier, a never-swapped filter, and a scheduled swap plan. The timeline stacks indoor PM2.5 over effective CADR, marks each swap hour, and draws the jump back to full CADR. It reports safe indoor hours (at or below 35.4 ug/m3), PM2.5 dose avoided, filter cost, and a countdown to the next swap. One click compares DIY Corsi-Rosenthal boxes with commercial HEPA, including cost per added safe hour with and without the purchase price. In the default 7-day siege with late-season filters, two boxes need a swap at hour 133 (`$80`), and swapping earlier at 50 percent loaded costs the same and keeps 69.9 more safe hours. Fresh filters honestly show no swap due. It is a well-mixed single-zone planning model with an assumed dust-holding curve, not a certified room monitor.
 
-9. **Mask Effectiveness Estimator**: Estimates effective inhaled PM2.5 and equivalent AQI for no mask, cloth (25%), surgical (55%), well-fitted KN95 (85%), and fit-tested N95 (95%). All percentages are labeled as planning assumptions rounded from Kodros et al. GeoHealth (2021), with honest disclosure that real protection depends on fit, wear time, and leakage.
+9. **PM2.5 and AQI Converter**: Bidirectional conversion using the revised 2024 US EPA piecewise-linear PM2.5 breakpoints, including the May 2024 Good threshold of 9.0 ug/m3. Beyond-scale disclosure for AQI values above 500.
 
-10. **Zero-Backend Shareable Room Plan Links (v7)**: One-click copy encodes the active planner inputs into a validated `#room=` URL hash. Strict key whitelist, rejects unknown fields and prototype pollution keys, validates every numeric range, silently dismisses malformed payloads at boot with zero console errors. Nothing is sent to a server.
+10. **Mask Effectiveness Estimator**: Estimates effective inhaled PM2.5 and equivalent AQI for no mask, cloth (25%), surgical (55%), well-fitted KN95 (85%), and fit-tested N95 (95%). All percentages are labeled as planning assumptions rounded from Kodros et al. GeoHealth (2021), with honest disclosure that real protection depends on fit, wear time, and leakage.
 
-11. **Ink-Friendly Print Card (v7)**: One-page air safety and filter schedule card with current outdoor AQI (including beyond-scale disclosure above AQI 500), indoor projected PM2.5 and air changes, recommended purifier CADR, five-year filter replacement schedule with cost breakdown, smoke event summary, TCO comparison, filter-loading estimate, and educational boundary notice.
+11. **Zero-Backend Shareable Room Plan Links (v7)**: One-click copy encodes the active planner inputs into a validated `#room=` URL hash. Strict key whitelist, rejects unknown fields and prototype pollution keys, validates every numeric range, silently dismisses malformed payloads at boot with zero console errors. Nothing is sent to a server.
 
-12. **Multi-Format Export**: CSV time series, CSV commercial-vs-DIY cost comparison, CSV multi-room fleet rollout budget, CSV 24-hour smoke timeline, CSV 5-year TCO, CSV filter-loading timeline, Markdown action brief, and strictly validated JSON backup with schema version checking.
+12. **Ink-Friendly Print Card (v7)**: One-page air safety and filter schedule card with current outdoor AQI (including beyond-scale disclosure above AQI 500), indoor projected PM2.5 and air changes, recommended purifier CADR, five-year filter replacement schedule with cost breakdown, smoke event summary, TCO comparison, filter-loading estimate, and educational boundary notice.
+
+13. **Multi-Format Export**: CSV time series, CSV commercial-vs-DIY cost comparison, CSV multi-room fleet rollout budget, CSV 24-hour smoke timeline, CSV 5-year TCO, CSV filter-loading timeline, CSV siege plan, Markdown action brief, and strictly validated JSON backup with schema version checking.
 
 ## Judging Criteria Alignment
 
@@ -80,10 +82,10 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 
 ### Execution
 
-- **285 deterministic tests** passing with 0 failures (`npm test`), covering the mass-balance engine, PM2.5/AQI conversion, box counting, 24-hour simulation, TCO comparator, fleet rollout, filter-loading estimator, filter-life horizons and replacement reachability, CSV/JSON export, share-link round-trip with hostile payload fuzzing, print card content, and service worker cache scoping.
-- **Static syntax checks** (`npm run check`) validate all 6 JavaScript files.
+- **311 deterministic tests** passing with 0 failures (`npm test`), covering the mass-balance engine, PM2.5/AQI conversion, box counting, 24-hour simulation, TCO comparator, fleet rollout, filter-loading estimator, filter-life horizons and replacement reachability, multi-day siege and swap planning, CSV/JSON export, share-link round-trip with hostile payload fuzzing, print card content, and service worker cache scoping.
+- **Static syntax checks** (`npm run check`) validate all 7 JavaScript files.
 - **Zero external runtime URLs**: Verified by automated scan. The only URLs are W3C XML namespace identifiers and documentation hyperlinks in the page footer; no external resources are fetched.
-- **PWA ready**: Service worker `airsafe-v14` cache with prefix-scoped cleanup, `ignoreSearch` cache reads, synchronous `waitUntil`-guarded cache writes, and `skipWaiting`/`clients.claim` lifecycle.
+- **PWA ready**: Service worker `airsafe-v15` cache with prefix-scoped cleanup, `ignoreSearch` cache reads, synchronous `waitUntil`-guarded cache writes, and `skipWaiting`/`clients.claim` lifecycle.
 - **WCAG AA accessible**: 44px minimum touch targets on narrow viewports, semantic HTML, keyboard-operable controls, aria-live regions, light/dark themes, `prefers-reduced-motion` support.
 
 ### Presentation
@@ -106,8 +108,8 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 
 ```
 Run with:
-npm test        # 285 deterministic tests (0 failures)
-npm run check   # Syntax check on all 6 JS files
+npm test        # 311 deterministic tests (0 failures)
+npm run check   # Syntax check on all 7 JS files
 ```
 
 Test coverage includes:
@@ -118,6 +120,7 @@ Test coverage includes:
 - 5-year TCO comparator with filter cadence and electricity costs
 - Multi-room fleet rollout with budget constraints
 - Filter-loading estimator: coupled ODE integration, CADR degradation, replacement scheduling, minimum purifier search, particle mass multiplier scaling, determinism, input validation
+- Siege planner: engine parity, CADR recovery at each swap, safe hours and dose against a fine numerical integration, cost math, countdown, and panel wiring
 - CSV export with OWASP formula-injection neutralization
 - JSON backup with schema validation
 - Share-link hash round-trip with 50+ hostile payload fuzzing
@@ -126,7 +129,7 @@ Test coverage includes:
 
 ## AI-Assisted Development Disclosure
 
-Built with AI-assisted coding and design tools; all equations, exports, offline behavior, and tests were implemented and verified locally. AI tools wrote most of the code, tests, and text, including this README, and an AI tool checked the sources. AirSafe itself uses no AI when it runs. This project has no test of its estimates against an air monitor in a real classroom. The human developer selected the project scope, chose which models to implement, curated sources, and made final decisions about features and presentation.
+AI coding tools wrote most of the code and tests under Aariv's direction. Built with AI-assisted coding and design tools; all equations, exports, offline behavior, and tests were implemented and verified locally. AI tools also wrote most of the text, including the README, and an AI tool checked the sources. AirSafe itself uses no AI when it runs. This project has no test of its estimates against an air monitor in a real classroom. The human developer selected the project scope, chose which models to implement, curated sources, and made final decisions about features and presentation.
 
 ## Sources and Assumptions
 
@@ -144,6 +147,7 @@ Built with AI-assisted coding and design tools; all equations, exports, offline 
 | Filter-loading DHC (15 g compact / 30 g MERV-13 1 inch / 90 g MERV-13 4 inch / 60 g HEPA H13) | Smoke-adjusted planning assumptions by filter class; lab ASHRAE 52.2 ratings use test dust, while fine smoke particles surface-load media far faster |
 | Filter-loading filter states (fresh 0% / mid-season 50% / late-season 75%) | Planning assumptions for filters already part-way through their life when the window begins |
 | Filter-loading timelines (24h to 90-day season, 2160 h max) | Deterministic planning patterns; season timelines repeat 7-day waves with clean breaks, not forecasts |
+| Siege timelines (7, 14, 30 days) | Deterministic planning patterns, not forecasts; box capacity is 30 g per four-filter set, HEPA 60 g per unit |
 | Filter-loading particle mass multiplier (2.0) | Planning assumption within the published 1.5 to 3 times range for total suspended particles versus PM2.5 during wildfire smoke |
 | Filter-loading linear CADR degradation | Simplification of the real pressure-drop curve; real degradation is nonlinear and fan-curve dependent |
 
@@ -167,7 +171,7 @@ Direct file opening (opening index.html directly) also works. The service worker
 index.html              Single-page app, semantic HTML
 styles.css              Light + dark themes, @media print card
 manifest.webmanifest    PWA manifest
-sw.js                   Scoped service worker (airsafe-v14 cache)
+sw.js                   Scoped service worker (airsafe-v15 cache)
 icon.svg                App icon
 .nojekyll               GitHub Pages static site support
 LICENSE                 MIT
@@ -177,9 +181,10 @@ src/
   air_engine.js         Mass-balance engine, AQI conversion, box planner
   tco_comparator.js     5-year TCO and noise-vs-CADR comparator
   smoke_load_estimator.js  Filter-loading and replacement estimator (v11)
+  siege_planner.js      Multi-day siege and filter-swap planner (v13)
   app.js                UI wiring, charts, exports, share links
 tests/
-  airsafe.test.mjs      285 deterministic tests
+  airsafe.test.mjs      311 deterministic tests
 ```
 
 ## License

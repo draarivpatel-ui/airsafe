@@ -2436,6 +2436,257 @@ h3 {
   }
 }
 
+/* Multi-day siege planner. Each line keeps one color and one dash pattern. */
+:root {
+  --siege-none: #a63232;
+  --siege-never: #132624;
+  --siege-cr: #08766d;
+  --siege-hepa: #7a4bb0;
+}
+
+[data-theme="dark"] {
+  --siege-none: #e48383;
+  --siege-never: #eef7f5;
+  --siege-cr: #63c7bc;
+  --siege-hepa: #a58bf5;
+}
+
+.siege-panel {
+  overflow: hidden;
+}
+
+.siege-presets {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.siege-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  align-items: end;
+  padding: 0.5rem 1rem;
+}
+
+.siege-compare-button {
+  grid-column: 1 / -1;
+}
+
+.siege-compare-button[aria-pressed="true"] {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.siege-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+  padding: 0.5rem 1rem;
+}
+
+.siege-card {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  padding: 0.85rem;
+  display: grid;
+  gap: 0.3rem;
+  align-content: start;
+}
+
+.siege-card h3 {
+  font-size: 0.88rem;
+}
+
+.siege-card-value {
+  font-size: 1.25rem;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-weight: 830;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.siege-card span {
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+.siege-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.1rem;
+  padding: 0.6rem 1rem 0;
+  font-size: 0.84rem;
+}
+
+.siege-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.siege-chart svg {
+  max-height: 520px;
+}
+
+.siege-line {
+  fill: none;
+  stroke-width: 2.25;
+  stroke-linejoin: round;
+}
+
+.siege-line-none { stroke: var(--siege-none); stroke-dasharray: 7 4; }
+.siege-line-never { stroke: var(--siege-never); stroke-dasharray: 2 3; }
+.siege-line-cr { stroke: var(--siege-cr); }
+.siege-line-hepa { stroke: var(--siege-hepa); stroke-dasharray: 12 3; }
+
+.siege-stroke-cr { stroke: var(--siege-cr); }
+.siege-stroke-hepa { stroke: var(--siege-hepa); }
+.siege-fill-cr { fill: var(--siege-cr); }
+.siege-fill-hepa { fill: var(--siege-hepa); }
+
+.siege-swap-line {
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+}
+
+.siege-swap-dot {
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.siege-swap-label,
+.siege-safe-label {
+  fill: var(--text);
+  font-size: var(--chart-text-size);
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.siege-safe-band {
+  fill: var(--good-band);
+}
+
+.siege-safe-line {
+  stroke: var(--success);
+  stroke-width: 1.5;
+}
+
+.siege-cursor {
+  stroke: var(--text);
+  stroke-width: 1;
+}
+
+.siege-scrubber-row {
+  padding-bottom: 0;
+}
+
+.siege-readout {
+  display: block;
+  min-height: 2.8em;
+  padding: 0 1rem 0.6rem;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.siege-table-wrap {
+  padding: 0.25rem 1rem 0.5rem;
+}
+
+.siege-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.siege-table caption {
+  padding-bottom: 0.35rem;
+  text-align: left;
+  font-weight: 780;
+}
+
+.siege-table th,
+.siege-table td {
+  border-top: 1px solid var(--chart-grid);
+  padding: 0.42rem 0.5rem 0.42rem 0;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+
+.siege-table tbody th {
+  color: var(--muted);
+  font-weight: 650;
+}
+
+.siege-takeaway,
+.siege-model-note {
+  margin: 0;
+  padding: 0.25rem 1rem 0.5rem;
+  line-height: 1.45;
+}
+
+.siege-takeaway {
+  font-weight: 700;
+}
+
+.siege-model-note {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.siege-actions {
+  padding: 0.25rem 1rem 1rem;
+}
+
+@media (max-width: 1180px) {
+  .siege-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* The one-column layout orders panels by number, so this panel shares the
+   chart panel's number and follows it in the document. */
+@media (max-width: 980px) {
+  .siege-panel {
+    order: 4;
+  }
+}
+
+@media (max-width: 760px) {
+  .siege-panel {
+    order: 5;
+  }
+}
+
+@media (max-width: 700px) {
+  .siege-presets,
+  .siege-controls {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 430px) {
+  .siege-cards {
+    grid-template-columns: 1fr;
+  }
+
+  .siege-table {
+    font-size: 0.8rem;
+  }
+}
+
 @media print {
   @page {
     margin: 0.55in;
