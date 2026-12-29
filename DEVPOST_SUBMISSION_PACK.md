@@ -82,7 +82,7 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 
 ### Execution
 
-- **311 deterministic tests** passing with 0 failures (`npm test`), covering the mass-balance engine, PM2.5/AQI conversion, box counting, 24-hour simulation, TCO comparator, fleet rollout, filter-loading estimator, filter-life horizons and replacement reachability, multi-day siege and swap planning, CSV/JSON export, share-link round-trip with hostile payload fuzzing, print card content, and service worker cache scoping.
+- **313 deterministic tests** passing with 0 failures (`npm test`), covering the mass-balance engine, PM2.5/AQI conversion, box counting, 24-hour simulation, TCO comparator, fleet rollout, filter-loading estimator, filter-life horizons and replacement reachability, multi-day siege and swap planning, CSV/JSON export, share-link round-trip with hostile payload fuzzing, print card content, and service worker cache scoping.
 - **Static syntax checks** (`npm run check`) validate all 7 JavaScript files.
 - **Zero external runtime URLs**: Verified by automated scan. The only URLs are W3C XML namespace identifiers and documentation hyperlinks in the page footer; no external resources are fetched.
 - **PWA ready**: Service worker `airsafe-v15` cache with prefix-scoped cleanup, `ignoreSearch` cache reads, synchronous `waitUntil`-guarded cache writes, and `skipWaiting`/`clients.claim` lifecycle.
@@ -108,7 +108,7 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 
 ```
 Run with:
-npm test        # 311 deterministic tests (0 failures)
+npm test        # 313 deterministic tests (0 failures)
 npm run check   # Syntax check on all 7 JS files
 ```
 
@@ -184,7 +184,7 @@ src/
   siege_planner.js      Multi-day siege and filter-swap planner (v13)
   app.js                UI wiring, charts, exports, share links
 tests/
-  airsafe.test.mjs      311 deterministic tests
+  airsafe.test.mjs      313 deterministic tests
 ```
 
 ## License

@@ -61,7 +61,7 @@ Syntax checks:
 npm run check
 ```
 
-The tests use only the built-in Node test runner. There are no dependencies to install. The suite currently runs 311 tests, all passing, and `npm run check` syntax-checks all 7 JavaScript files (engine, TCO comparator, smoke-load estimator, siege planner, app, service worker, and tests).
+The tests use only the built-in Node test runner. There are no dependencies to install. The suite currently runs 313 tests, all passing, and `npm run check` syntax-checks all 7 JavaScript files (engine, TCO comparator, smoke-load estimator, siege planner, app, service worker, and tests).
 
 ## Model summary
 
