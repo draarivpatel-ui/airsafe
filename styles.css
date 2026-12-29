@@ -2656,17 +2656,25 @@ h3 {
   }
 }
 
-/* The one-column layout orders panels by number, so this panel shares the
-   chart panel's number and follows it in the document. */
+/* The one-column layout orders panels by number, so these panels share the
+   number of the panel that precedes them in the document and follow it. */
 @media (max-width: 980px) {
   .siege-panel {
     order: 4;
+  }
+
+  .smoke-load-panel {
+    order: 8;
   }
 }
 
 @media (max-width: 760px) {
   .siege-panel {
     order: 5;
+  }
+
+  .smoke-load-panel {
+    order: 9;
   }
 }
 
@@ -2689,7 +2697,7 @@ h3 {
 
 @media print {
   @page {
-    margin: 0.55in;
+    margin: 0.35in;
   }
 
   :root,
@@ -2715,7 +2723,8 @@ h3 {
   body,
   html[data-theme="dark"] body {
     color: #111111;
-    font-size: 11pt;
+    font-size: 9pt;
+    line-height: 1.2;
   }
 
   .app-header,
@@ -2733,15 +2742,20 @@ h3 {
   .print-card {
     display: block !important;
     color: #111111;
+    columns: 2;
+    column-gap: 0.25in;
+    column-fill: auto;
   }
 
   .print-card h2 {
-    font-size: 18pt;
-    margin-bottom: 0.2in;
+    font-size: 13pt;
+    margin: 0 0 0.06in;
+    column-span: all;
   }
 
   .print-section {
-    margin-top: 0.13in;
+    margin-top: 0.05in;
+    break-inside: avoid;
   }
 
   .print-section:first-of-type {
@@ -2749,20 +2763,20 @@ h3 {
   }
 
   .print-section h3 {
-    font-size: 11.5pt;
-    margin: 0 0 0.045in;
+    font-size: 9pt;
+    margin: 0 0 0.015in;
   }
 
   .print-card ul {
     margin: 0;
-    padding-left: 0.22in;
-    font-size: 9.8pt;
-    line-height: 1.34;
+    padding-left: 0.15in;
+    font-size: 8.5pt;
+    line-height: 1.2;
   }
 
   .print-card li {
-    margin: 0.022in 0;
-    padding-left: 0.02in;
+    margin: 0.008in 0;
+    padding-left: 0.01in;
   }
 
   .print-answer-list strong {
@@ -2771,6 +2785,6 @@ h3 {
 
   .print-error {
     margin: 0;
-    font-size: 10.5pt;
+    font-size: 9pt;
   }
 }

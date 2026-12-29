@@ -1235,6 +1235,15 @@ test("print styles force a light color scheme and white paper in dark mode", () 
   assert.match(printBlock, /html,\s*html\[data-theme="dark"\],\s*body,\s*html\[data-theme="dark"\] body\s*\{\s*background:\s*#ffffff !important;/);
 });
 
+test("print styles use a two-column layout and keep body text at or above 8.5pt", () => {
+  const css = readProjectFile("styles.css");
+  const printBlock = css.slice(css.indexOf("@media print"));
+  assert.match(printBlock, /\.print-card\s*\{[^}]*columns:\s*2;/);
+  const ulFont = printBlock.match(/\.print-card ul\s*\{[^}]*font-size:\s*([0-9.]+)pt/);
+  assert.ok(ulFont, "missing print list font-size");
+  assert.ok(parseFloat(ulFont[1]) >= 8.5, `print list font ${ulFont[1]}pt must be >= 8.5pt`);
+});
+
 test("old autosaved default gives way to the classroom, but a custom plan survives", () => {
   const wildfire = engine.getScenario("wildfire-bedroom-hepa").input;
   const oldDefault = bootApp({
@@ -3469,6 +3478,16 @@ test("styles.css includes smoke-load panel styles", () => {
   assert.match(css, /\.smoke-load-summary-grid/);
   assert.match(css, /\.smoke-load-cadr-line/);
   assert.match(css, /\.smoke-load-rated-line/);
+});
+
+test("smoke-load panel has explicit order in narrow-screen media queries", () => {
+  const css = readProjectFile("styles.css");
+  // At 980px the smoke-load panel shares the tco panel's order (8) and follows it in the document.
+  const at980 = css.slice(css.indexOf("@media (max-width: 980px) {", css.indexOf(".siege-panel")));
+  assert.match(at980, /\.smoke-load-panel\s*\{\s*order:\s*8;/);
+  // At 760px it shares the tco panel's order (9).
+  const at760 = css.slice(css.indexOf("@media (max-width: 760px) {", css.indexOf(".siege-panel")));
+  assert.match(at760, /\.smoke-load-panel\s*\{\s*order:\s*9;/);
 });
 
 // ---------------------------------------------------------------------------
