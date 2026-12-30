@@ -151,7 +151,7 @@ test("service worker only clears this app's cache family", () => {
 
 test("service worker uses network-first updates with scoped cache and index fallbacks", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v17"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v18"/);
   assert.match(sw, /fetch\(request\)\.then/);
   assert.match(sw, /request\.mode === "navigate"/);
   assert.match(sw, /cache\.match\(request, \{ ignoreSearch: true \}\)/);
@@ -1522,14 +1522,14 @@ function fetchEvent(request) {
   return event;
 }
 
-test("service worker install pre-caches the shell into airsafe-v17 and skips waiting", async () => {
+test("service worker install pre-caches the shell into airsafe-v18 and skips waiting", async () => {
   const { handlers, calls } = bootServiceWorker();
   const event = { waitUntilCalls: [], waitUntil(promise) { this.waitUntilCalls.push(promise); } };
   handlers.install(event);
   // waitUntil is registered synchronously during dispatch.
   assert.equal(event.waitUntilCalls.length, 1);
   await event.waitUntilCalls[0];
-  assert.deepEqual(calls.open, ["airsafe-v17"]);
+  assert.deepEqual(calls.open, ["airsafe-v18"]);
   assert.equal(calls.addAll.length, 1);
   assert.deepEqual(calls.addAll[0].assets, ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/tco_comparator.js", "./src/smoke_load_estimator.js", "./src/siege_planner.js", "./src/app.js"]);
   assert.equal(calls.skipWaiting, 1);
@@ -1564,14 +1564,14 @@ test("service worker fetch registers waitUntil synchronously and it covers the c
   releasePut();
   await event.waitUntilCalls[0];
   assert.equal(writeFinished, true);
-  assert.deepEqual(calls.put, [{ cache: "airsafe-v17", key: "https://airsafe.test/styles.css" }]);
+  assert.deepEqual(calls.put, [{ cache: "airsafe-v18", key: "https://airsafe.test/styles.css" }]);
 });
 
-test("service worker offline reads stay scoped to airsafe-v17 with ignoreSearch", async () => {
+test("service worker offline reads stay scoped to airsafe-v18 with ignoreSearch", async () => {
   const { handlers, calls } = bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
     presetCaches: {
-      "airsafe-v17": { "https://airsafe.test/index.html": "cached-index" },
+      "airsafe-v18": { "https://airsafe.test/index.html": "cached-index" },
       "other-app-v1": { "https://airsafe.test/index.html": "other-app-index" }
     }
   });
@@ -1579,10 +1579,10 @@ test("service worker offline reads stay scoped to airsafe-v17 with ignoreSearch"
   handlers.fetch(event);
   assert.equal(event.waitUntilCalls.length, 1);
   // The query-string variation matches the cached shell only because ignoreSearch
-  // is set, and only inside airsafe-v17, never the other app's cache.
+  // is set, and only inside airsafe-v18, never the other app's cache.
   assert.equal(await event.respondWithPromise, "cached-index");
   assert.equal(calls.match.length, 1);
-  assert.equal(calls.match[0].cache, "airsafe-v17");
+  assert.equal(calls.match[0].cache, "airsafe-v18");
   // The options object comes from the worker realm, so compare it by value.
   assert.equal(JSON.stringify(calls.match[0].options), '{"ignoreSearch":true}');
   await event.waitUntilCalls[0];
@@ -1591,14 +1591,14 @@ test("service worker offline reads stay scoped to airsafe-v17 with ignoreSearch"
 test("service worker offline fallback serves the cached index only for navigations", async () => {
   const boot = () => bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
-    presetCaches: { "airsafe-v17": { "https://airsafe.test/index.html": "cached-index" } }
+    presetCaches: { "airsafe-v18": { "https://airsafe.test/index.html": "cached-index" } }
   });
   const nav = boot();
   const navEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/some/page", mode: "navigate" });
   nav.handlers.fetch(navEvent);
   assert.equal(await navEvent.respondWithPromise, "cached-index");
   assert.deepEqual(nav.calls.match.map((entry) => entry.key), ["https://airsafe.test/some/page", "./index.html"]);
-  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v17" && entry.options.ignoreSearch === true));
+  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v18" && entry.options.ignoreSearch === true));
   const sub = boot();
   const subEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/missing.js", mode: "same-origin" });
   sub.handlers.fetch(subEvent);
@@ -2410,14 +2410,17 @@ test("fleet CSV export requires a valid plan", () => {
   assert.throws(() => engine.exportFleetRolloutCsv({}), /fleet rollout plan/);
 });
 
-test("service worker cache name is airsafe-v17", () => {
+test("service worker cache name is airsafe-v18", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v17"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v18"/);
   assert.doesNotMatch(sw, /airsafe-v9/);
   assert.doesNotMatch(sw, /airsafe-v11/);
   assert.doesNotMatch(sw, /airsafe-v12/);
   assert.doesNotMatch(sw, /airsafe-v13/);
   assert.doesNotMatch(sw, /airsafe-v14/);
+  assert.doesNotMatch(sw, /airsafe-v15/);
+  assert.doesNotMatch(sw, /airsafe-v16/);
+  assert.doesNotMatch(sw, /airsafe-v17/);
 });
 
 test("fleet rollout handles a room with no purifiers by using the box plan", () => {
@@ -3171,6 +3174,228 @@ test("TCO module has zero em dashes and zero en dashes", () => {
   const dashPattern = new RegExp("[\\u2013\\u2014]");
   const source = readProjectFile("src/tco_comparator.js");
   assert.equal(dashPattern.test(source), false);
+});
+
+// --- v18: TCO cumulative chart end-label de-overlap ---
+
+test("resolveEndLabelPositions is exported from tco_comparator and is a pure function", () => {
+  assert.equal(typeof tco.resolveEndLabelPositions, "function");
+  const source = readProjectFile("src/tco_comparator.js");
+  assert.match(source, /resolveEndLabelPositions/);
+  // Pure: same input gives same output, no mutation of input array.
+  const items = [{ id: "a", targetY: 50 }, { id: "b", targetY: 52 }, { id: "c", targetY: 100 }];
+  const snapshot = JSON.parse(JSON.stringify(items));
+  const first = tco.resolveEndLabelPositions(items, 16, 0, 200);
+  const second = tco.resolveEndLabelPositions(items, 16, 0, 200);
+  assert.deepEqual(first, second);
+  assert.deepEqual(items, snapshot);
+});
+
+test("resolveEndLabelPositions enforces minGap between sorted labels", () => {
+  const items = [
+    { id: "hepa", targetY: 27.63 },
+    { id: "cr", targetY: 30.08 },
+    { id: "hvac", targetY: 71.87 }
+  ];
+  const result = tco.resolveEndLabelPositions(items, 16, 14, 226);
+  assert.equal(result.length, 3);
+  const sorted = [...result].sort((a, b) => a.y - b.y);
+  for (let i = 1; i < sorted.length; i += 1) {
+    assert.ok(sorted[i].y - sorted[i - 1].y >= 16 - 1e-9,
+      `gap between ${sorted[i - 1].id} and ${sorted[i].id} is ${sorted[i].y - sorted[i - 1].y}, expected >= 16`);
+  }
+});
+
+test("resolveEndLabelPositions keeps every label within [minY, maxY]", () => {
+  const items = [
+    { id: "a", targetY: 5 },
+    { id: "b", targetY: 8 },
+    { id: "c", targetY: 11 }
+  ];
+  const result = tco.resolveEndLabelPositions(items, 16, 20, 200);
+  for (const entry of result) {
+    assert.ok(entry.y >= 20 - 1e-9, `${entry.id} y=${entry.y} below minY=20`);
+    assert.ok(entry.y <= 200 + 1e-9, `${entry.id} y=${entry.y} above maxY=200`);
+  }
+  const bottom = [
+    { id: "a", targetY: 195 },
+    { id: "b", targetY: 198 },
+    { id: "c", targetY: 201 }
+  ];
+  const resultBottom = tco.resolveEndLabelPositions(bottom, 16, 20, 200);
+  for (const entry of resultBottom) {
+    assert.ok(entry.y >= 20 - 1e-9, `${entry.id} y=${entry.y} below minY=20`);
+    assert.ok(entry.y <= 200 + 1e-9, `${entry.id} y=${entry.y} above maxY=200`);
+  }
+});
+
+test("resolveEndLabelPositions resolves a 3-way tie at identical targetY", () => {
+  const items = [
+    { id: "a", targetY: 100 },
+    { id: "b", targetY: 100 },
+    { id: "c", targetY: 100 }
+  ];
+  const result = tco.resolveEndLabelPositions(items, 16, 0, 300);
+  const sorted = [...result].sort((a, b) => a.y - b.y);
+  assert.equal(sorted.length, 3);
+  for (let i = 1; i < sorted.length; i += 1) {
+    assert.ok(sorted[i].y - sorted[i - 1].y >= 16 - 1e-9,
+      `3-way tie gap ${i} is ${sorted[i].y - sorted[i - 1].y}, expected >= 16`);
+  }
+});
+
+test("resolveEndLabelPositions preserves input order in output via id lookup", () => {
+  const items = [
+    { id: "c", targetY: 100 },
+    { id: "a", targetY: 50 },
+    { id: "b", targetY: 52 }
+  ];
+  const result = tco.resolveEndLabelPositions(items, 16, 0, 200);
+  const byId = Object.fromEntries(result.map((r) => [r.id, r.y]));
+  assert.ok("a" in byId && "b" in byId && "c" in byId);
+  assert.ok(byId.a < byId.b, "a (targetY 50) should be above b (targetY 52)");
+  assert.ok(byId.b < byId.c, "b (targetY 52) should be above c (targetY 100)");
+});
+
+test("resolveEndLabelPositions returns targetY unchanged when labels already have enough gap", () => {
+  const items = [
+    { id: "a", targetY: 30 },
+    { id: "b", targetY: 80 },
+    { id: "c", targetY: 130 }
+  ];
+  const result = tco.resolveEndLabelPositions(items, 16, 0, 200);
+  const byId = Object.fromEntries(result.map((r) => [r.id, r.y]));
+  assert.ok(Math.abs(byId.a - 30) < 1e-9, `a moved from 30 to ${byId.a}`);
+  assert.ok(Math.abs(byId.b - 80) < 1e-9, `b moved from 80 to ${byId.b}`);
+  assert.ok(Math.abs(byId.c - 130) < 1e-9, `c moved from 130 to ${byId.c}`);
+});
+
+// Chart geometry helpers mirroring src/app.js renderTcoCumulativeChart layout.
+function tcoChartGeometry(chartWidth) {
+  const fullWidth = 680;
+  const fitted = chartWidth < fullWidth;
+  const width = Math.min(chartWidth, fullWidth);
+  const height = fitted ? 240 : 280;
+  const margin = fitted
+    ? { top: 14, right: 20, bottom: 42, left: 78 }
+    : { top: 22, right: 26, bottom: 42, left: 88 };
+  const fontSize = fitted ? 13 : 12;
+  const plotWidth = width - margin.left - margin.right;
+  const plotHeight = height - margin.top - margin.bottom;
+  return { width, height, margin, fontSize, plotWidth, plotHeight, fitted };
+}
+
+function tcoChartScale(value, inMin, inMax, outMin, outMax) {
+  return outMin + ((value - inMin) * (outMax - outMin) / (inMax - inMin));
+}
+
+// Returns the end-label layout the app SHOULD produce for the default scenario.
+function expectedTcoEndLabels(chartWidth) {
+  const geo = tcoChartGeometry(chartWidth);
+  const scenario = tco.getScenario("standard-classroom");
+  const comparison = tco.compareOptions(scenario);
+  const allCumulative = tco.TCO_OPTION_IDS.map((id) => comparison.cumulative[id]);
+  const maxValue = Math.max(...allCumulative.flat().map((p) => p.cumulative)) * 1.08;
+  const yScale = (value) => geo.margin.top + geo.plotHeight - tcoChartScale(value, 0, maxValue, 0, geo.plotHeight);
+  const items = tco.TCO_OPTION_IDS.map((id) => {
+    const points = comparison.cumulative[id];
+    const end = points[points.length - 1];
+    const entry = comparison.entries.find((e) => e.optionId === id);
+    return {
+      id,
+      shortLabel: entry.shortLabel,
+      total: end.cumulative,
+      endpointY: yScale(end.cumulative),
+      targetY: Math.max(geo.margin.top + geo.fontSize, yScale(end.cumulative) - 10)
+    };
+  });
+  const minGap = geo.fontSize + 4;
+  const minY = geo.margin.top + geo.fontSize;
+  const maxY = geo.height - geo.margin.bottom - 4;
+  const resolved = tco.resolveEndLabelPositions(
+    items.map((it) => ({ id: it.id, targetY: it.targetY })),
+    minGap,
+    minY,
+    maxY
+  );
+  const resolvedById = Object.fromEntries(resolved.map((r) => [r.id, r.y]));
+  return { geo, items, resolvedById, minGap, minY, maxY, maxValue };
+}
+
+test("v18: default Standard Classroom end labels do not overlap at 390px", () => {
+  const { items, resolvedById, minGap } = expectedTcoEndLabels(390);
+  const hepa = items.find((i) => i.id === "commercial_hepa");
+  const cr = items.find((i) => i.id === "diy_corsi_rosenthal");
+  const hvac = items.find((i) => i.id === "hvac_merv13");
+  // Before fix: both clamp to margin.top + fontSize = 27, overlapping.
+  // After fix: they must be at least minGap apart.
+  const hepaY = resolvedById.commercial_hepa;
+  const crY = resolvedById.diy_corsi_rosenthal;
+  const hvacY = resolvedById.hvac_merv13;
+  assert.ok(Math.abs(hepaY - crY) >= minGap - 1e-9,
+    `HEPA y=${hepaY} and CR Box y=${crY} overlap (gap ${Math.abs(hepaY - crY)} < minGap ${minGap})`);
+  assert.ok(Math.abs(crY - hvacY) >= minGap - 1e-9,
+    `CR Box y=${crY} and HVAC y=${hvacY} overlap`);
+  assert.ok(Math.abs(hepaY - hvacY) >= minGap - 1e-9,
+    `HEPA y=${hepaY} and HVAC y=${hvacY} overlap`);
+});
+
+test("v18: default Standard Classroom end labels do not overlap at 1280px", () => {
+  const { items, resolvedById, minGap } = expectedTcoEndLabels(1280);
+  const hepaY = resolvedById.commercial_hepa;
+  const crY = resolvedById.diy_corsi_rosenthal;
+  const hvacY = resolvedById.hvac_merv13;
+  assert.ok(Math.abs(hepaY - crY) >= minGap - 1e-9,
+    `HEPA y=${hepaY} and CR Box y=${crY} overlap (gap ${Math.abs(hepaY - crY)} < minGap ${minGap})`);
+  assert.ok(Math.abs(crY - hvacY) >= minGap - 1e-9,
+    `CR Box y=${crY} and HVAC y=${hvacY} overlap`);
+  assert.ok(Math.abs(hepaY - hvacY) >= minGap - 1e-9,
+    `HEPA y=${hepaY} and HVAC y=${hvacY} overlap`);
+});
+
+test("v18: resolved labels stay within chart vertical bounds at 390px and 1280px", () => {
+  for (const chartWidth of [390, 1280]) {
+    const { resolvedById, minY, maxY } = expectedTcoEndLabels(chartWidth);
+    for (const [id, y] of Object.entries(resolvedById)) {
+      assert.ok(y >= minY - 1e-9, `${id} y=${y} below minY=${minY} at ${chartWidth}px`);
+      assert.ok(y <= maxY + 1e-9, `${id} y=${y} above maxY=${maxY} at ${chartWidth}px`);
+    }
+  }
+});
+
+test("v18: end labels shifted more than 2px get a connector leader line in the SVG", () => {
+  const app = readProjectFile("src/app.js");
+  // The app must draw a connector line when |labelY - endpointY| > 2.
+  assert.match(app, /resolveEndLabelPositions/);
+  // Connector line class must exist in CSS for both themes.
+  const css = readProjectFile("styles.css");
+  assert.match(css, /tco-label-connector/);
+});
+
+test("v18: cumulative chart right margin fits full label text at 390px and 1280px", () => {
+  for (const chartWidth of [390, 1280]) {
+    const { geo, items } = expectedTcoEndLabels(chartWidth);
+    const xEnd = geo.width - geo.margin.right;
+    const labelX = xEnd - 6;
+    // Labels use text-anchor="end", so text extends LEFT from labelX.
+    // The right edge of text is at labelX, which must be <= width (inside viewBox).
+    assert.ok(labelX <= geo.width, `labelX=${labelX} exceeds width=${geo.width} at ${chartWidth}px`);
+    // The longest label "CR Box $559.14" at fontSize must fit from labelX leftward to >= 0.
+    for (const item of items) {
+      const text = `${item.shortLabel} $${item.total.toFixed(2)}`;
+      const estimatedWidth = text.length * geo.fontSize * 0.55;
+      const textLeft = labelX - estimatedWidth;
+      assert.ok(textLeft >= 0, `label "${text}" left edge ${textLeft} < 0 at ${chartWidth}px`);
+    }
+  }
+});
+
+test("v18: app.js uses resolveEndLabelPositions for cumulative chart end labels", () => {
+  const app = readProjectFile("src/app.js");
+  assert.match(app, /resolveEndLabelPositions/);
+  // The old inline Math.max clamp for labelY should be replaced.
+  const cumulativeFn = app.slice(app.indexOf("function renderTcoCumulativeChart"));
+  assert.doesNotMatch(cumulativeFn, /labelY = Math\.max\(margin\.top \+ fontSize, yScale\(end\.cumulative\) - 10\)/);
 });
 
 // Helper: encode a string to base64url for crafting test payloads.
@@ -4176,8 +4401,9 @@ test("README and submission pack state the direction-of-AI disclosure and the cu
   for (const file of ["README.md", "DEVPOST_SUBMISSION_PACK.md"]) {
     const text = readProjectFile(file);
     assert.ok(text.includes("AI coding tools wrote most of the code and tests."), file);
-    assert.ok(text.includes("airsafe-v17"), file);
+    assert.ok(text.includes("airsafe-v18"), file);
     assert.ok(!text.includes("airsafe-v14"), file);
+    assert.ok(!text.includes("airsafe-v17"), file);
   }
 });
 

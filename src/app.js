@@ -1860,6 +1860,33 @@
     const lineClasses = { commercial_hepa: "tco-line-hepa", diy_corsi_rosenthal: "tco-line-cr", hvac_merv13: "tco-line-hvac" };
     const dotClasses = { commercial_hepa: "tco-dot-hepa", diy_corsi_rosenthal: "tco-dot-cr", hvac_merv13: "tco-dot-hvac" };
     const labelClasses = { commercial_hepa: "tco-label-hepa", diy_corsi_rosenthal: "tco-label-cr", hvac_merv13: "tco-label-hvac" };
+    const connectorClasses = { commercial_hepa: "tco-label-connector tco-connector-hepa", diy_corsi_rosenthal: "tco-label-connector tco-connector-cr", hvac_merv13: "tco-label-connector tco-connector-hvac" };
+
+    // Collect end-point geometry, then resolve label Y positions so near-tied
+    // totals never overlap. minGap is fontSize + 4; bounds keep labels inside
+    // the plot area vertically.
+    const minGap = fontSize + 4;
+    const labelMinY = margin.top + fontSize;
+    const labelMaxY = height - margin.bottom - 4;
+    const endLabels = optionIds.map((id) => {
+      const points = comparison.cumulative[id];
+      const end = points[points.length - 1];
+      const endpointY = yScale(end.cumulative);
+      return {
+        id,
+        endpointY,
+        targetY: Math.max(labelMinY, endpointY - 10),
+        xEnd: xScale(end.year),
+        cumulative: end.cumulative
+      };
+    });
+    const resolved = tco.resolveEndLabelPositions(
+      endLabels.map((item) => ({ id: item.id, targetY: item.targetY })),
+      minGap,
+      labelMinY,
+      labelMaxY
+    );
+    const resolvedY = Object.fromEntries(resolved.map((r) => [r.id, r.y]));
 
     for (const id of optionIds) {
       const points = comparison.cumulative[id];
@@ -1867,9 +1894,23 @@
       const path = points.map((point, index) => `${index === 0 ? "M" : "L"}${roundTo(xScale(point.year), 2)},${roundTo(yScale(point.cumulative), 2)}`).join(" ");
       svg.appendChild(svgElement("path", { d: path, "class": lineClasses[id] }));
       const end = points[points.length - 1];
-      svg.appendChild(svgElement("circle", { cx: xScale(end.year), cy: yScale(end.cumulative), r: 5, "class": dotClasses[id] }));
-      const labelY = Math.max(margin.top + fontSize, yScale(end.cumulative) - 10);
-      svg.appendChild(svgElement("text", { x: xScale(end.year) - 6, y: labelY, "text-anchor": "end", "class": labelClasses[id] }, `${entry.shortLabel} ${formatMoney(end.cumulative)}`));
+      const endpointY = yScale(end.cumulative);
+      const xEnd = xScale(end.year);
+      svg.appendChild(svgElement("circle", { cx: xEnd, cy: endpointY, r: 5, "class": dotClasses[id] }));
+      const labelY = resolvedY[id];
+      const labelX = xEnd - 6;
+      // When the label was pushed more than 2px from its endpoint, draw a
+      // subtle leader line so the association stays clear.
+      if (Math.abs(labelY - endpointY) > 2) {
+        svg.appendChild(svgElement("line", {
+          x1: xEnd,
+          y1: endpointY,
+          x2: labelX - 3,
+          y2: labelY,
+          "class": connectorClasses[id]
+        }));
+      }
+      svg.appendChild(svgElement("text", { x: labelX, y: labelY, "text-anchor": "end", "class": labelClasses[id] }, `${entry.shortLabel} ${formatMoney(end.cumulative)}`));
     }
 
     const legendY = height - 2;

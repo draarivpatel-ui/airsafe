@@ -385,6 +385,55 @@
     };
   }
 
+  // Deterministic SVG end-label de-overlap for the cumulative cost chart.
+  // Given items with { id, targetY }, a minimum vertical gap, and bounds
+  // [minY, maxY], returns [{ id, y }] with every label inside the bounds and
+  // at least minGap apart. The algorithm sorts by targetY, clamps into bounds,
+  // then relaxes top-down and bottom-up so labels stay tightly anchored to
+  // their endpoints. Pure: no DOM, no randomness, no input mutation.
+  function resolveEndLabelPositions(items, minGap, minY, maxY) {
+    if (!Array.isArray(items) || items.length === 0) {
+      return [];
+    }
+    const gap = Number.isFinite(minGap) && minGap > 0 ? minGap : 0;
+    const lo = Number.isFinite(minY) ? minY : 0;
+    const hi = Number.isFinite(maxY) ? maxY : lo;
+    const sorted = items
+      .map((item, index) => ({ id: item.id, targetY: item.targetY, index }))
+      .sort((a, b) => (a.targetY - b.targetY) || (a.index - b.index));
+    const n = sorted.length;
+    const ys = sorted.map((item) => Math.min(Math.max(item.targetY, lo), hi));
+    // Top-down: push each label down so it clears the one above.
+    for (let i = 1; i < n; i += 1) {
+      if (ys[i] < ys[i - 1] + gap) {
+        ys[i] = ys[i - 1] + gap;
+      }
+    }
+    // If the bottom overflowed maxY, pull the stack back up from the bottom.
+    if (ys[n - 1] > hi) {
+      ys[n - 1] = hi;
+      for (let i = n - 2; i >= 0; i -= 1) {
+        if (ys[i] > ys[i + 1] - gap) {
+          ys[i] = ys[i + 1] - gap;
+        }
+      }
+      // If the top then underflowed minY, push down once more from the top.
+      if (ys[0] < lo) {
+        ys[0] = lo;
+        for (let i = 1; i < n; i += 1) {
+          if (ys[i] < ys[i - 1] + gap) {
+            ys[i] = ys[i - 1] + gap;
+          }
+        }
+      }
+    }
+    // Final clamp guarantees bounds even when minGap * (n - 1) exceeds the span.
+    for (let i = 0; i < n; i += 1) {
+      ys[i] = Math.min(Math.max(ys[i], lo), hi);
+    }
+    return sorted.map((item, i) => ({ id: item.id, y: ys[i] }));
+  }
+
   return {
     TCO_YEARS,
     TCO_MONTHS,
@@ -403,6 +452,7 @@
     compareOptions,
     csvEscape,
     exportTcoCsv,
-    tcoPrintContent
+    tcoPrintContent,
+    resolveEndLabelPositions
   };
 });

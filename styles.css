@@ -2328,6 +2328,30 @@ h3 {
   fill: #8fb8d8;
 }
 
+/* Leader lines from endpoint dots to de-overlapped end labels (v18). */
+.tco-label-connector {
+  fill: none;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  opacity: 0.55;
+}
+
+.tco-connector-hepa {
+  stroke: #6387a8;
+}
+
+.tco-connector-cr {
+  stroke: var(--filtered-line);
+}
+
+.tco-connector-hvac {
+  stroke: var(--accent);
+}
+
+[data-theme="dark"] .tco-connector-hepa {
+  stroke: #8fb8d8;
+}
+
 .tco-bar {
   rx: 7;
 }
