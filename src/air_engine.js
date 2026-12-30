@@ -1498,8 +1498,9 @@
       return text;
     }
     // Neutralize every spreadsheet formula prefix, including ones hidden behind
-    // leading whitespace such as " =cmd" or a leading tab.
-    if (/^\s*[=+\-@\t\r\n]/.test(text)) {
+    // leading whitespace such as " =cmd" or a leading tab, and full-width
+    // Unicode equivalents (U+FF1D, U+FF0B, U+FF0D, U+FF20).
+    if (/^\s*[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/.test(text)) {
       text = `'${text}`;
     }
     if (/[",\n\r]/.test(text)) {

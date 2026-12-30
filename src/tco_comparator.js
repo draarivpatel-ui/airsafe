@@ -288,8 +288,9 @@
   }
 
   // OWASP-safe CSV cell escaping. Neutralizes spreadsheet formula prefixes
-  // (= + - @ tab CR LF), including ones hidden behind leading whitespace,
-  // while preserving strict finite numbers so spreadsheets keep them numeric.
+  // (= + - @ tab CR LF), including ones hidden behind leading whitespace and
+  // full-width Unicode equivalents (U+FF1D, U+FF0B, U+FF0D, U+FF20), while
+  // preserving strict finite numbers so spreadsheets keep them numeric.
   function csvEscape(value) {
     if (value === null || value === undefined) {
       return "";
@@ -298,7 +299,7 @@
     if (/^-?\d+(\.\d+)?$/.test(text) && Number.isFinite(Number(text))) {
       return text;
     }
-    if (/^\s*[=+\-@\t\r\n]/.test(text)) {
+    if (/^\s*[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/.test(text)) {
       text = `'${text}`;
     }
     if (/[",\n\r]/.test(text)) {

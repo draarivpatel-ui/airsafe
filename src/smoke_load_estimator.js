@@ -252,7 +252,8 @@
   }
 
   // OWASP-safe CSV cell escaping. Neutralizes formula injection by prefixing
-  // a single quote when a cell begins with =, +, -, @, tab, or newline.
+  // a single quote when a cell begins with =, +, -, @, tab, newline, or a
+  // full-width Unicode equivalent (U+FF1D, U+FF0B, U+FF0D, U+FF20).
   function csvEscape(value) {
     if (value === null || value === undefined) {
       return "";
@@ -261,7 +262,7 @@
     if (/^-?\d+(\.\d+)?$/.test(text) && Number.isFinite(Number(text))) {
       return text;
     }
-    if (/^\s*[=+\-@\t\r\n]/.test(text)) {
+    if (/^\s*[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/.test(text)) {
       text = `'${text}`;
     }
     if (/[",\n\r]/.test(text)) {
