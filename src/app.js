@@ -1829,7 +1829,9 @@
     elements.tcoCumulativeChart.appendChild(svg);
     const { width, fitted, fontSize } = chartLayout(svg, 680);
     const height = fitted ? 240 : 280;
-    const margin = fitted ? { top: 14, right: 20, bottom: 42, left: 78 } : { top: 22, right: 26, bottom: 42, left: 88 };
+    // The right margin is a dedicated label gutter sized to hold the widest
+    // end label ("CR Box $1087.80") with spare room inside the viewBox.
+    const margin = fitted ? { top: 14, right: 144, bottom: 42, left: 54 } : { top: 22, right: 140, bottom: 42, left: 58 };
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     const plotWidth = width - margin.left - margin.right;
     const plotHeight = height - margin.top - margin.bottom;
@@ -1863,9 +1865,9 @@
     const connectorClasses = { commercial_hepa: "tco-label-connector tco-connector-hepa", diy_corsi_rosenthal: "tco-label-connector tco-connector-cr", hvac_merv13: "tco-label-connector tco-connector-hvac" };
 
     // Collect end-point geometry, then resolve label Y positions so near-tied
-    // totals never overlap. minGap is fontSize + 4; bounds keep labels inside
-    // the plot area vertically.
-    const minGap = fontSize + 4;
+    // totals never overlap. minGap is fontSize + 7 so adjacent label bounding
+    // boxes keep crisp visual clearance; bounds keep labels inside the chart.
+    const minGap = fontSize + 7;
     const labelMinY = margin.top + fontSize;
     const labelMaxY = height - margin.bottom - 4;
     const endLabels = optionIds.map((id) => {
@@ -1875,7 +1877,7 @@
       return {
         id,
         endpointY,
-        targetY: Math.max(labelMinY, endpointY - 10),
+        targetY: Math.min(Math.max(endpointY, labelMinY), labelMaxY),
         xEnd: xScale(end.year),
         cumulative: end.cumulative
       };
@@ -1896,21 +1898,24 @@
       const end = points[points.length - 1];
       const endpointY = yScale(end.cumulative);
       const xEnd = xScale(end.year);
-      svg.appendChild(svgElement("circle", { cx: xEnd, cy: endpointY, r: 5, "class": dotClasses[id] }));
       const labelY = resolvedY[id];
-      const labelX = xEnd - 6;
-      // When the label was pushed more than 2px from its endpoint, draw a
-      // subtle leader line so the association stays clear.
-      if (Math.abs(labelY - endpointY) > 2) {
+      // End labels sit in a right gutter outside the plot area (x > xScale(5)),
+      // anchored start, so no trend line can ever cross label text.
+      const labelX = xEnd + 10;
+      // When de-overlap moved the label more than 1.5px off its endpoint, draw
+      // a subtle leader tick from the Yr 5 dot to the gutter label. The tick is
+      // appended before the dot so the dot cleanly covers its origin.
+      if (Math.abs(labelY - endpointY) > 1.5) {
         svg.appendChild(svgElement("line", {
-          x1: xEnd,
+          x1: xEnd + 3,
           y1: endpointY,
-          x2: labelX - 3,
+          x2: xEnd + 8,
           y2: labelY,
           "class": connectorClasses[id]
         }));
       }
-      svg.appendChild(svgElement("text", { x: labelX, y: labelY, "text-anchor": "end", "class": labelClasses[id] }, `${entry.shortLabel} ${formatMoney(end.cumulative)}`));
+      svg.appendChild(svgElement("circle", { cx: xEnd, cy: endpointY, r: 5, "class": dotClasses[id] }));
+      svg.appendChild(svgElement("text", { x: labelX, y: labelY, "text-anchor": "start", "dominant-baseline": "middle", "class": labelClasses[id] }, `${entry.shortLabel} ${formatMoney(end.cumulative)}`));
     }
 
     const legendY = height - 2;

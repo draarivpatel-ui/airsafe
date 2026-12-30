@@ -388,7 +388,9 @@
   // Deterministic SVG end-label de-overlap for the cumulative cost chart.
   // Given items with { id, targetY }, a minimum vertical gap, and bounds
   // [minY, maxY], returns [{ id, y }] with every label inside the bounds and
-  // at least minGap apart. The algorithm sorts by targetY, clamps into bounds,
+  // at least minGap apart. Non-finite targetY values fall back to minY, and
+  // non-finite minGap, minY, or maxY fall back to safe defaults, so the
+  // output is always finite. The algorithm sorts by targetY, clamps into bounds,
   // then relaxes top-down and bottom-up so labels stay tightly anchored to
   // their endpoints. Pure: no DOM, no randomness, no input mutation.
   function resolveEndLabelPositions(items, minGap, minY, maxY) {
@@ -399,7 +401,12 @@
     const lo = Number.isFinite(minY) ? minY : 0;
     const hi = Number.isFinite(maxY) ? maxY : lo;
     const sorted = items
-      .map((item, index) => ({ id: item.id, targetY: item.targetY, index }))
+      .map((item, index) => {
+        // Guard non-finite targets so NaN never propagates into the output.
+        const raw = Number(item && item.targetY);
+        const targetY = Number.isFinite(raw) ? raw : lo;
+        return { id: item && item.id, targetY, index };
+      })
       .sort((a, b) => (a.targetY - b.targetY) || (a.index - b.index));
     const n = sorted.length;
     const ys = sorted.map((item) => Math.min(Math.max(item.targetY, lo), hi));
