@@ -129,7 +129,7 @@ Test coverage includes:
 
 ## AI-Assisted Development Disclosure
 
-AI coding tools wrote most of the code and tests under solo human direction.
+AI coding tools wrote most of the code and tests.
 
 ## Sources and Assumptions
 

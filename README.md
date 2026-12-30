@@ -186,4 +186,4 @@ AirSafe is an educational planning tool. It does not measure indoor air, diagnos
 
 ## AI disclosure
 
-AI coding tools wrote most of the code and tests under solo human direction.
+AI coding tools wrote most of the code and tests.
