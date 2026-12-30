@@ -129,7 +129,7 @@ Test coverage includes:
 
 ## AI-Assisted Development Disclosure
 
-AI coding tools wrote most of the code and tests under Aariv's direction. Built with AI-assisted coding and design tools; all equations, exports, offline behavior, and tests were implemented and verified locally. AI tools also wrote most of the text, including the README, and an AI tool checked the sources. AirSafe itself uses no AI when it runs. This project has no test of its estimates against an air monitor in a real classroom. The human developer selected the project scope, chose which models to implement, curated sources, and made final decisions about features and presentation.
+AI coding tools wrote most of the code and tests under solo human direction.
 
 ## Sources and Assumptions
 

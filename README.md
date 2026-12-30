@@ -186,4 +186,4 @@ AirSafe is an educational planning tool. It does not measure indoor air, diagnos
 
 ## AI disclosure
 
-AI coding tools wrote most of the code and tests under Aariv's direction. Built with AI-assisted coding and design tools; all equations, exports, offline behavior, and tests were implemented and verified locally. AI tools also wrote most of the text, including this README, and an AI tool checked the sources above. AirSafe itself uses no AI when it runs. This project has no test of its estimates against an air monitor in a real classroom.
+AI coding tools wrote most of the code and tests under solo human direction.

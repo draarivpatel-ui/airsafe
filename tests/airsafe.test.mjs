@@ -212,7 +212,7 @@ test("HTML includes skip link, live region, labels, and no static external resou
 });
 
 test("README includes the concise AI disclosure", () => {
-  assert.match(readProjectFile("README.md"), /Built with AI-assisted coding and design tools; all equations, exports, offline behavior, and tests were implemented and verified locally\./);
+  assert.match(readProjectFile("README.md"), /AI coding tools wrote most of the code and tests under solo human direction\./);
 });
 
 test("project copy avoids em dashes and en dashes", () => {
@@ -4166,7 +4166,7 @@ test("siege print summary is short and states the swap day, the cost, and the mo
 test("README and submission pack state the direction-of-AI disclosure and the current cache", () => {
   for (const file of ["README.md", "DEVPOST_SUBMISSION_PACK.md"]) {
     const text = readProjectFile(file);
-    assert.ok(text.includes("AI coding tools wrote most of the code and tests under Aariv's direction."), file);
+    assert.ok(text.includes("AI coding tools wrote most of the code and tests under solo human direction."), file);
     assert.ok(text.includes("airsafe-v15"), file);
     assert.ok(!text.includes("airsafe-v14"), file);
   }
