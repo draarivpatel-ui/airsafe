@@ -151,7 +151,7 @@ test("service worker only clears this app's cache family", () => {
 
 test("service worker uses network-first updates with scoped cache and index fallbacks", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v16"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v17"/);
   assert.match(sw, /fetch\(request\)\.then/);
   assert.match(sw, /request\.mode === "navigate"/);
   assert.match(sw, /cache\.match\(request, \{ ignoreSearch: true \}\)/);
@@ -1522,14 +1522,14 @@ function fetchEvent(request) {
   return event;
 }
 
-test("service worker install pre-caches the shell into airsafe-v16 and skips waiting", async () => {
+test("service worker install pre-caches the shell into airsafe-v17 and skips waiting", async () => {
   const { handlers, calls } = bootServiceWorker();
   const event = { waitUntilCalls: [], waitUntil(promise) { this.waitUntilCalls.push(promise); } };
   handlers.install(event);
   // waitUntil is registered synchronously during dispatch.
   assert.equal(event.waitUntilCalls.length, 1);
   await event.waitUntilCalls[0];
-  assert.deepEqual(calls.open, ["airsafe-v16"]);
+  assert.deepEqual(calls.open, ["airsafe-v17"]);
   assert.equal(calls.addAll.length, 1);
   assert.deepEqual(calls.addAll[0].assets, ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/tco_comparator.js", "./src/smoke_load_estimator.js", "./src/siege_planner.js", "./src/app.js"]);
   assert.equal(calls.skipWaiting, 1);
@@ -1564,14 +1564,14 @@ test("service worker fetch registers waitUntil synchronously and it covers the c
   releasePut();
   await event.waitUntilCalls[0];
   assert.equal(writeFinished, true);
-  assert.deepEqual(calls.put, [{ cache: "airsafe-v16", key: "https://airsafe.test/styles.css" }]);
+  assert.deepEqual(calls.put, [{ cache: "airsafe-v17", key: "https://airsafe.test/styles.css" }]);
 });
 
-test("service worker offline reads stay scoped to airsafe-v16 with ignoreSearch", async () => {
+test("service worker offline reads stay scoped to airsafe-v17 with ignoreSearch", async () => {
   const { handlers, calls } = bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
     presetCaches: {
-      "airsafe-v16": { "https://airsafe.test/index.html": "cached-index" },
+      "airsafe-v17": { "https://airsafe.test/index.html": "cached-index" },
       "other-app-v1": { "https://airsafe.test/index.html": "other-app-index" }
     }
   });
@@ -1579,10 +1579,10 @@ test("service worker offline reads stay scoped to airsafe-v16 with ignoreSearch"
   handlers.fetch(event);
   assert.equal(event.waitUntilCalls.length, 1);
   // The query-string variation matches the cached shell only because ignoreSearch
-  // is set, and only inside airsafe-v16, never the other app's cache.
+  // is set, and only inside airsafe-v17, never the other app's cache.
   assert.equal(await event.respondWithPromise, "cached-index");
   assert.equal(calls.match.length, 1);
-  assert.equal(calls.match[0].cache, "airsafe-v16");
+  assert.equal(calls.match[0].cache, "airsafe-v17");
   // The options object comes from the worker realm, so compare it by value.
   assert.equal(JSON.stringify(calls.match[0].options), '{"ignoreSearch":true}');
   await event.waitUntilCalls[0];
@@ -1591,14 +1591,14 @@ test("service worker offline reads stay scoped to airsafe-v16 with ignoreSearch"
 test("service worker offline fallback serves the cached index only for navigations", async () => {
   const boot = () => bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
-    presetCaches: { "airsafe-v16": { "https://airsafe.test/index.html": "cached-index" } }
+    presetCaches: { "airsafe-v17": { "https://airsafe.test/index.html": "cached-index" } }
   });
   const nav = boot();
   const navEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/some/page", mode: "navigate" });
   nav.handlers.fetch(navEvent);
   assert.equal(await navEvent.respondWithPromise, "cached-index");
   assert.deepEqual(nav.calls.match.map((entry) => entry.key), ["https://airsafe.test/some/page", "./index.html"]);
-  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v16" && entry.options.ignoreSearch === true));
+  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v17" && entry.options.ignoreSearch === true));
   const sub = boot();
   const subEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/missing.js", mode: "same-origin" });
   sub.handlers.fetch(subEvent);
@@ -2410,9 +2410,9 @@ test("fleet CSV export requires a valid plan", () => {
   assert.throws(() => engine.exportFleetRolloutCsv({}), /fleet rollout plan/);
 });
 
-test("service worker cache name is airsafe-v16", () => {
+test("service worker cache name is airsafe-v17", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v16"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v17"/);
   assert.doesNotMatch(sw, /airsafe-v9/);
   assert.doesNotMatch(sw, /airsafe-v11/);
   assert.doesNotMatch(sw, /airsafe-v12/);
@@ -4176,7 +4176,7 @@ test("README and submission pack state the direction-of-AI disclosure and the cu
   for (const file of ["README.md", "DEVPOST_SUBMISSION_PACK.md"]) {
     const text = readProjectFile(file);
     assert.ok(text.includes("AI coding tools wrote most of the code and tests under solo human direction."), file);
-    assert.ok(text.includes("airsafe-v16"), file);
+    assert.ok(text.includes("airsafe-v17"), file);
     assert.ok(!text.includes("airsafe-v14"), file);
   }
 });
@@ -4423,6 +4423,25 @@ test("fleet rollout: 100x100x10 ft room needs more than 20 units and returns una
   assert.match(print.items.join(" "), /more than 20|unavailable/i);
 });
 
+test("fleet rollout: unavailable state surfaces the actual required unit count above the cap", () => {
+  const result = engine.simulateRoom({
+    ...engine.defaultInput(),
+    room: { length: 100, width: 100, height: 10 }
+  });
+  const plan = engine.planSchoolFleetRollout(result, { roomCount: 12 });
+  assert.equal(plan.available, false);
+  // The DIY strategy exceeds the 20-unit cap at 21 boxes; the exact count is surfaced.
+  assert.equal(plan.diy.requiredUnits, 21);
+  assert.ok(plan.diy.requiredUnits > 20);
+  // The commercial strategy stays under the cap at 19 units.
+  assert.equal(plan.commercial.requiredUnits, 19);
+  // The unavailable reason names the exact over-cap count.
+  assert.match(plan.unavailableReason, /21/);
+  assert.match(plan.unavailableReason, /more than 20/);
+  const print = engine.fleetRolloutPrintContent(plan);
+  assert.match(print.items.join(" "), /21/);
+});
+
 test("fleet rollout: continuous versus timed source changes the target", () => {
   const base = engine.getScenario("school-cr-classroom").input;
   const timed = engine.simulateRoom({
@@ -4466,6 +4485,38 @@ test("fleet rollout: print content labels required vs delivered and handles nega
   assert.match(text, /sized from scratch/);
 });
 
+test("fleet rollout: negative savings when DIY needs more units than commercial at high electricity cost", () => {
+  // A 20x25x9 ft room at AQI 200 with penetration factor 0.9 targets 414 CFM.
+  // One commercial classroom HEPA (450 CFM) meets it; one DIY box (401 CFM) does not,
+  // so DIY needs 2 boxes. At $1.50/kWh and 24 h/day the extra box costs more over
+  // 5 years than the commercial upfront premium, producing negative savings.
+  const base = engine.getScenario("school-cr-classroom").input;
+  const result = engine.simulateRoom({
+    ...base,
+    room: { length: 20, width: 25, height: 9 },
+    outdoorAqi: 200,
+    penetrationFactor: 0.9,
+    envelope: "average"
+  });
+  const plan = engine.planSchoolFleetRollout(result, {
+    roomCount: 1,
+    budgetCap: 0,
+    hoursPerDay: 24,
+    electricityRatePerKwh: 1.5
+  });
+  assert.equal(plan.available, true);
+  assert.equal(plan.diy.unitsPerRoom, 2);
+  assert.equal(plan.commercial.unitsPerRoom, 1);
+  assert.ok(plan.savings.fleetFiveYear < 0, "DIY fleet must cost more than commercial");
+  assertClose(plan.savings.fleetFiveYear, -2588, 0.01);
+  // The print content exercises the "DIY costs more" branch.
+  const print = engine.fleetRolloutPrintContent(plan);
+  const text = print.items.join(" ");
+  assert.match(text, /DIY costs more by \$2588/);
+  assert.match(text, /2 boxes per room/);
+  assert.match(text, /1 unit per room/);
+});
+
 test("fleet rollout: separate per-unit TCO per 100 CFM is unchanged at 124.25 and 236.38", () => {
   const comparison = tco.compareOptions(tco.getScenario("standard-classroom"));
   const crBox = comparison.entries.find((e) => e.optionId === "diy_corsi_rosenthal");
@@ -4487,13 +4538,74 @@ test("app: box sensitivity disclosure renders inside the box answer row", () => 
   assert.match(text, /20 minutes/);
 });
 
+test("app: mixed fleet per-box label derives from CR boxes only, not the HEPA purifier", () => {
+  // One CR box (450 CFM medium preset) plus one commercial medium HEPA (240 CFM).
+  // The per-box label must show 450 CFM (CR only), not (450 + 240) / 1 = 690 CFM.
+  const base = engine.getScenario("school-cr-classroom").input;
+  const mixedInput = {
+    ...base,
+    cleaners: [
+      { type: "corsi_rosenthal", count: 1, speed: "medium" },
+      { type: "commercial_medium", count: 1 }
+    ]
+  };
+  const { nodes } = bootApp({ "airsafe-state-v2": engine.exportSnapshot(mixedInput) });
+  assert.ok(nodes.boxSensitivity, "boxSensitivity element must exist");
+  assert.equal(nodes.boxSensitivity.hidden, false);
+  const text = nodes.boxSensitivity.textContent;
+  // The summary line must show the CR-only per-box flow.
+  assert.match(text, /450 CFM per box assumed for timing/);
+  assert.doesNotMatch(text, /690 CFM per box/);
+  // The active row label must also show CR-only per-box flow.
+  assert.match(text, /450 CFM per box \(active\)/);
+  assert.doesNotMatch(text, /690 CFM per box \(active\)/);
+});
+
+test("app: box sensitivity summary uses clean grammar when 401 CFM never reaches Good", () => {
+  // A leaky room with very high outdoor AQI and no filtration beyond one CR box
+  // means the 401 CFM row never sustains Good within the 3-hour window.
+  const base = engine.getScenario("school-cr-classroom").input;
+  const harshInput = {
+    ...base,
+    room: { length: 50, width: 50, height: 10 },
+    outdoorAqi: 400,
+    envelope: "leaky",
+    cleaners: [{ type: "corsi_rosenthal", count: 1, speed: "medium" }]
+  };
+  const { nodes } = bootApp({ "airsafe-state-v2": engine.exportSnapshot(harshInput) });
+  assert.ok(nodes.boxSensitivity, "boxSensitivity element must exist");
+  const text = nodes.boxSensitivity.textContent;
+  // Must not produce the ungrammatical "allow about Not within 3 hours."
+  assert.doesNotMatch(text, /allow about Not within/);
+  // Must instead say "may not reach Good within 3 hours."
+  assert.match(text, /may not reach Good within 3 hours/);
+});
+
 test("app: opening the box sensitivity disclosure does not mutate saved state or link", () => {
-  const { nodes, store } = bootApp();
-  const before = store.get("airsafe-state-v2");
-  // Simulate toggling the details element (no state change expected).
-  const saved = JSON.parse(before);
-  assert.equal(saved.selectedScenario, "school-cr-classroom");
-  assert.equal(store.get("airsafe-state-v2"), before);
+  const { nodes, store, historyCalls } = bootApp();
+  // Find the <details> element inside the box sensitivity host.
+  const details = nodes.boxSensitivity.childNodes.find((node) => node.tag === "details");
+  assert.ok(details, "box sensitivity details element must exist");
+  // Capture saved state and share URL before toggling.
+  const stateBefore = store.get("airsafe-state-v2");
+  const savedBefore = JSON.parse(stateBefore);
+  const shareBefore = engine.encodeRoomHash(savedBefore.input);
+  const historyBefore = historyCalls.length;
+  assert.equal(savedBefore.selectedScenario, "school-cr-classroom");
+  assert.equal(details.open, false);
+  // Genuinely toggle the disclosure open, then closed.
+  details.open = true;
+  assert.equal(details.open, true);
+  details.open = false;
+  assert.equal(details.open, false);
+  // Saved state is byte-identical after toggling.
+  assert.equal(store.get("airsafe-state-v2"), stateBefore);
+  // Share URL derived from saved state is unchanged.
+  const savedAfter = JSON.parse(store.get("airsafe-state-v2"));
+  const shareAfter = engine.encodeRoomHash(savedAfter.input);
+  assert.equal(shareAfter, shareBefore);
+  // No history.replaceState calls were triggered by the toggle.
+  assert.equal(historyCalls.length, historyBefore);
 });
 
 test("app: 91.7% once settled and 92.4% after three hours coexist", () => {

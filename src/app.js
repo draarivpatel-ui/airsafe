@@ -913,15 +913,22 @@
     host.hidden = false;
     const active = sensitivity.rows.find((row) => row.id === "active");
     const epa = sensitivity.rows.find((row) => row.id === "epa-measured");
+    // Per-box CR flow derives from CR boxes only, never from the mixed fleet
+    // total, so a HEPA purifier sharing the room does not inflate the box label.
+    const crOnlyCfm = active.totalCadrCfm - sensitivity.otherCfm;
+    const perBoxCfm = crOnlyCfm / sensitivity.plannedBoxes;
+    const epaTiming = epa.sustainedGoodMinutes === null
+      ? `may not reach Good within ${engine.durationText(sensitivity.windowMinutes)}`
+      : `allow about ${epa.sustainedGoodText}`;
     const summary = makeElement("details", "box-sensitivity");
     const summaryEl = document.createElement("summary");
-    summaryEl.textContent = `What if the boxes move less air? ${formatNumber(active.totalCadrCfm / sensitivity.plannedBoxes, 0)} CFM per box assumed for timing. At ${formatNumber(epa.cfmPerBox, 0)} CFM, allow about ${epa.sustainedGoodText}.`;
+    summaryEl.textContent = `What if the boxes move less air? ${formatNumber(perBoxCfm, 0)} CFM per box assumed for timing. At ${formatNumber(epa.cfmPerBox, 0)} CFM, ${epaTiming}.`;
     summary.appendChild(summaryEl);
     const table = makeElement("div", "box-sensitivity-rows");
     for (const row of sensitivity.rows) {
       const line = makeElement("div", "box-sensitivity-row");
       const rateLabel = row.cfmPerBox === null
-        ? `${formatNumber(row.totalCadrCfm / sensitivity.plannedBoxes, 0)} CFM per box (active)`
+        ? `${formatNumber((row.totalCadrCfm - sensitivity.otherCfm) / sensitivity.plannedBoxes, 0)} CFM per box (active)`
         : `${formatNumber(row.cfmPerBox, 0)} CFM per box`;
       line.appendChild(makeElement("strong", null, `${row.label}: ${rateLabel}`));
       line.appendChild(makeElement("span", null,

@@ -2428,7 +2428,20 @@
               continue;
             }
           }
-          return { count, deliveredCfm, steadyPm25: steady };
+          return { count, deliveredCfm, steadyPm25: steady, exceedsCap: false };
+        }
+      }
+      // Continue beyond the cap so the unavailable state can surface the actual
+      // required count instead of a bare null.
+      for (let count = MAX_RECOMMENDED_BOXES + 1; count <= MAX_RECOMMENDED_BOXES * 20; count += 1) {
+        const deliveredCfm = count * cfmPerUnit;
+        if (deliveredCfm < targetCadrCfm) {
+          continue;
+        }
+        const solver = makeSolver(n, deliveredCfm);
+        const steady = solver.steadyStateForRate(solver.longTermSourceRate);
+        if (steady <= GOOD_THRESHOLD_PM25) {
+          return { count, deliveredCfm, steadyPm25: steady, exceedsCap: true };
         }
       }
       return null;
@@ -2439,7 +2452,19 @@
     const commercialSizing = sizeStrategy(commercialPreset.cfm);
 
     // Fleet-only unavailable state when either strategy needs more than the cap.
-    if (diySizing === null || commercialSizing === null) {
+    const diyOverCap = diySizing !== null && diySizing.exceedsCap;
+    const commercialOverCap = commercialSizing !== null && commercialSizing.exceedsCap;
+    if (diySizing === null || commercialSizing === null || diyOverCap || commercialOverCap) {
+      const overCapParts = [];
+      if (diyOverCap) {
+        overCapParts.push(`DIY needs ${diySizing.count} boxes`);
+      }
+      if (commercialOverCap) {
+        overCapParts.push(`commercial HEPA needs ${commercialSizing.count} units`);
+      }
+      const unavailableReason = overCapParts.length > 0
+        ? `Requires more than ${MAX_RECOMMENDED_BOXES} units per room (${overCapParts.join(" and ")}), so no honest side-by-side comparison fits the planner's cap.`
+        : "Either strategy needs more than 20 units per room, so no honest side-by-side comparison fits the planner's cap.";
       return {
         roomCount,
         budgetCap,
@@ -2450,7 +2475,7 @@
         plannedCadrCfm,
         roomVolumeFt3: volumeFt3,
         available: false,
-        unavailableReason: "Either strategy needs more than 20 units per room, so no honest side-by-side comparison fits the planner's cap.",
+        unavailableReason,
         diy: {
           label: "DIY Corsi-Rosenthal fleet",
           requiredUnits: diySizing === null ? null : diySizing.count
