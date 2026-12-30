@@ -141,7 +141,7 @@
 
           <section class="control-section" aria-labelledby="fleet-rollout-heading">
             <h3 id="fleet-rollout-heading">Multi-room fleet rollout</h3>
-            <p class="control-note">Plan a whole-building rollout from this room's exact clean-air target. Compare DIY Corsi-Rosenthal boxes against commercial HEPA units over five years.</p>
+            <p class="control-note">Plan a whole-building rollout. Both fleets are sized from scratch against the same room requirement: the smallest clean-air delivery that reaches 5 air changes per hour and holds the settled room at or below 9.0 µg/m³. Compare DIY Corsi-Rosenthal boxes at the EPA-measured 401 CFM against commercial classroom HEPA units at 450 CFM over five years.</p>
             <div class="field-grid two-columns">
               <label class="field" for="fleetRoomCount"><span>Classrooms or rooms, 1 to 60</span><input id="fleetRoomCount" type="number" inputmode="numeric" min="1" max="60" step="1" value="12"></label>
               <label class="field" for="fleetBudgetCap"><span>Budget cap, $ (0 for none)</span><input id="fleetBudgetCap" type="number" inputmode="decimal" min="0" max="10000000" step="100" value="0"></label>
@@ -168,16 +168,20 @@
         <section class="panel answers-panel" aria-labelledby="answers-heading" aria-live="polite">
           <h2 id="answers-heading">Smoky day answers</h2>
           <div class="answer-row" id="roomAnswerRow">
-            <h3 id="roomQuestion">Is this classroom OK?</h3>
+            <h3 id="roomQuestion">Will this classroom reach the modeled Good range?</h3>
             <div><strong id="roomAnswer">-</strong><p id="roomAnswerDetail"></p></div>
           </div>
           <div class="answer-row" id="boxAnswerRow">
             <h3>How many Corsi-Rosenthal boxes to build?</h3>
-            <div><strong id="boxAnswer">-</strong><p id="boxAnswerDetail"></p></div>
+            <div><strong id="boxAnswer">-</strong><p id="boxAnswerDetail"></p><div id="boxSensitivity" hidden></div></div>
           </div>
           <div class="answer-row" id="recessAnswerRow">
             <h3 id="recessQuestion">Is outdoor recess OK?</h3>
             <div><strong id="recessAnswer">-</strong><p id="recessAnswerDetail"></p></div>
+          </div>
+          <div class="answers-actions">
+            <button class="button button-secondary" type="button" id="scrubPlumeButton">Scrub the 24-hour plume</button>
+            <button class="button button-secondary" type="button" id="checkFilterLifeButton">Check filter life</button>
           </div>
         </section>
 
@@ -247,7 +251,7 @@
           <output class="siege-readout" id="siegeReadout" for="siegeScrubber" aria-live="polite">Hour 0</output>
           <div class="siege-table-wrap" id="siegeTable"></div>
           <p class="siege-takeaway" id="siegeTakeaway"></p>
-          <p class="siege-model-note" id="siegeModelNote">Planning model, not a certified room monitor. It treats the room as one well-mixed zone, runs every unit 24 hours a day, and assumes CADR falls in a straight line as dust fills the filter. Capacity is assumed at 30 g for a box's set of four filters and 60 g per HEPA unit. Real filters can last longer or shorter, so check them by eye. Safe hours means PM2.5 at or below 35.4 µg/m³, the top of the EPA Moderate range, applied hour by hour. Sensitive people can still react below it.</p>
+          <p class="siege-model-note" id="siegeModelNote">Planning model, not a certified room monitor. It treats the room as one well-mixed zone, runs every unit 24 hours a day, and assumes CADR falls in a straight line as dust fills the filter. Capacity is assumed at 30 g for a box's set of four filters and 60 g per HEPA unit. Real filters can last longer or shorter, so check them by eye. Hours at or below 35.4 µg/m³ means PM2.5 at or below 35.4 µg/m³, the top of the EPA Moderate range, applied hour by hour. Sensitive people can still react below it.</p>
           <div class="siege-actions">
             <button class="button button-secondary" type="button" id="downloadSiegeCsvButton">CSV siege plan</button>
           </div>
@@ -267,6 +271,7 @@
             <h2 id="fleet-rollout-results-heading">Multi-room fleet rollout and 5-year budget</h2>
             <span class="chart-note" id="fleetRolloutNote">-</span>
           </div>
+          <p class="control-note">Both fleets are standalone from-scratch purchases sized against the same room requirement. Per-room and whole-fleet costs are shown separately. The separate Standard Classroom TCO comparator below is per unit at 7 h/day and $0.14 per kWh.</p>
           <div class="fleet-summary-grid" id="fleetSummaryGrid"></div>
           <div class="chart-wrap slim-chart" id="fleetChart"></div>
           <div class="fleet-budget-note" id="fleetBudgetNote"></div>
@@ -274,17 +279,22 @@
 
         <section class="panel smoke-event-panel" aria-labelledby="smoke-event-heading">
           <div class="panel-heading">
-            <h2 id="smoke-event-heading">24-Hour Smoke Event Simulator</h2>
+            <h2 id="smoke-event-heading" tabindex="-1">24-Hour Smoke Event Simulator</h2>
             <span class="chart-note" id="smokeEventNote">-</span>
           </div>
           <div class="smoke-event-presets" id="smokeEventPresets" role="group" aria-label="Smoke event presets"></div>
           <div class="chart-wrap" id="smokeEventChart"></div>
+          <div class="smoke-event-legend" id="smokeEventLegend" role="list" aria-label="Lines on the smoke event chart"></div>
           <div class="smoke-event-scrubber-row">
             <label class="smoke-event-scrubber-label" for="smokeEventScrubber" id="smokeEventScrubberLabel">Hour</label>
             <input type="range" id="smokeEventScrubber" class="smoke-event-scrubber" min="0" max="24" step="1" value="0"
               role="slider" aria-valuemin="0" aria-valuemax="24" aria-valuenow="0"
               aria-label="Scrub through the 24-hour smoke event timeline" aria-describedby="smokeEventScrubberReadout">
             <output class="smoke-event-scrubber-readout" id="smokeEventScrubberReadout" for="smokeEventScrubber" aria-live="polite">Hour 0</output>
+          </div>
+          <div class="smoke-event-jump-buttons">
+            <button class="button button-secondary" type="button" id="smokeEventPeakButton">Jump to outdoor peak</button>
+            <button class="button button-secondary" type="button" id="smokeEventRecoveryButton">Jump to recovery</button>
           </div>
           <div class="smoke-event-telemetry" id="smokeEventTelemetry"></div>
           <div class="smoke-event-actions">
@@ -294,7 +304,7 @@
 
         <section class="panel tco-panel" aria-labelledby="tco-heading">
           <div class="panel-heading">
-            <h2 id="tco-heading">5-Year Clean-Air Cost and Noise Comparator</h2>
+            <h2 id="tco-heading">5-Year Clean-Air Cost and Noise Comparator (per unit)</h2>
             <span class="chart-note" id="tcoNote">-</span>
           </div>
           <div class="tco-scenarios" id="tcoScenarios" role="group" aria-label="TCO scenario presets"></div>
@@ -309,10 +319,10 @@
 
         <section class="panel smoke-load-panel" aria-labelledby="smoke-load-heading">
           <div class="panel-heading">
-            <h2 id="smoke-load-heading">Smoke Event Filter-Loading and Replacement Estimator</h2>
+            <h2 id="smoke-load-heading" tabindex="-1">Smoke Event Filter-Loading and Replacement Estimator</h2>
             <span class="chart-note" id="smokeLoadNote">-</span>
           </div>
-          <p class="control-note">Models how fast filters load with captured smoke particles across timelines from a single day to a full 90-day smoke season, how delivered CADR degrades as filters load, and exactly when to swap each filter. With the default MERV-13 1 inch filter, no single control change fires a swap: pair the 30-day season with a late-season filter, or the 90-day season with a mid-season filter, or click the one-click swap preset below. Uses this room's volume, leakage, and penetration from the planner above.</p>
+          <p class="control-note">Models how fast filters load with captured smoke particles across timelines from a single day to a full 90-day smoke season, how delivered CADR degrades as filters load, and exactly when to swap each filter. Uses this room's volume, leakage, and penetration from the planner above. With the default MERV-13 1 inch filter, no single control change fires a swap: pair the 30-day season with a late-season filter, or the 90-day season with a mid-season filter, or click the one-click swap preset below.</p>
           <div class="smoke-load-controls">
             <div class="field-grid two-columns">
               <label class="field" for="smokeLoadScenario"><span>Smoke event timeline</span><select id="smokeLoadScenario"></select></label>
@@ -323,7 +333,7 @@
             </div>
           </div>
           <div class="smoke-load-presets" role="group" aria-label="Filter-loading demo presets">
-            <button class="button button-secondary" type="button" id="smokeLoadSwapPresetButton">30-Day Season + Late-Season Filter (shows swap)</button>
+            <button class="button button-secondary" type="button" id="smokeLoadSwapPresetButton">30-Day Season + Late-Season Filter (applies late-season settings to this room)</button>
           </div>
           <div class="smoke-load-summary-grid" id="smokeLoadSummaryGrid"></div>
           <div class="chart-wrap slim-chart" id="smokeLoadChart"></div>

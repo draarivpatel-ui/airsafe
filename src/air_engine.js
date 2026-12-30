@@ -930,6 +930,79 @@
     };
   }
 
+  // Sensitivity of the room result to the per-box airflow assumption. The active
+  // row reads the result directly (mixed fan speeds included); the 401 and 165
+  // rows re-solve with the same planned box count at the alternative rate while
+  // every other purifier keeps its own CFM. Returns null when no CR boxes are
+  // planned. The 165 CFM row is the UC Davis case-study build, a different
+  // build from the EPA-measured 401 CFM case, never a confidence bound.
+  const BOX_SENSITIVITY_RATES = deepFreeze([
+    { id: "active", label: "Active plan", cfmPerBox: null },
+    { id: "epa-measured", label: "EPA-measured 401 CFM", cfmPerBox: CR_BOX_MEASURED_SMOKE_CFM },
+    { id: "uc-davis-low", label: "UC Davis case study 165 CFM", cfmPerBox: 165 }
+  ]);
+
+  function boxSensitivity(result) {
+    if (!result || !result.input || !result.boxPlan || !result.fleet || !result.room) {
+      throw new Error("A simulation result is required for box sensitivity.");
+    }
+    const n = result.input;
+    const plannedBoxes = n.cleaners
+      .filter((item) => item.type === "corsi_rosenthal")
+      .reduce((sum, item) => sum + item.count, 0);
+    if (plannedBoxes === 0) {
+      return null;
+    }
+    const otherCfm = n.cleaners
+      .filter((item) => item.type !== "corsi_rosenthal")
+      .reduce((sum, item) => sum + (item.cfm * item.count), 0);
+    const volumeFt3 = result.room.volumeFt3;
+    const windowMinutes = result.end.minute;
+    const rows = BOX_SENSITIVITY_RATES.map((rate) => {
+      let totalCfm;
+      let each;
+      let steadyPm25;
+      let sustainedMinutes;
+      if (rate.cfmPerBox === null) {
+        // Active row: read the result directly so mixed fan speeds are exact.
+        totalCfm = result.fleet.totalCadrCfm;
+        each = result.fleet.equivalentAirChangesPerHour;
+        steadyPm25 = result.steadyState.pm25;
+        sustainedMinutes = result.times.sustainedGoodMinutes;
+      } else {
+        totalCfm = otherCfm + (plannedBoxes * rate.cfmPerBox);
+        const solver = makeSolver(n, totalCfm);
+        each = (totalCfm * 60) / volumeFt3;
+        steadyPm25 = solver.steadyStateForRate(solver.longTermSourceRate);
+        sustainedMinutes = sustainedTimeMinutes(solver, GOOD_THRESHOLD_PM25);
+      }
+      const meetsFlowTarget = each >= CLEAN_ROOM_TARGET_EACH;
+      const meetsGoodTarget = steadyPm25 <= GOOD_THRESHOLD_PM25;
+      return {
+        id: rate.id,
+        label: rate.label,
+        cfmPerBox: rate.cfmPerBox === null ? null : rate.cfmPerBox,
+        plannedBoxes,
+        totalCadrCfm: totalCfm,
+        equivalentAirChangesPerHour: each,
+        steadyStatePm25: steadyPm25,
+        sustainedGoodMinutes: sustainedMinutes,
+        sustainedGoodText: sustainedMinutes === null
+          ? `Not within ${durationText(windowMinutes)}`
+          : (sustainedMinutes === 0 ? "From the start" : `${Math.ceil(sustainedMinutes)} minutes`),
+        meetsFlowTarget,
+        meetsGoodTarget,
+        meetsBothTargets: meetsFlowTarget && meetsGoodTarget
+      };
+    });
+    return {
+      plannedBoxes,
+      otherCfm,
+      windowMinutes,
+      rows
+    };
+  }
+
   function seriesPoint(solverFiltered, solverUnfiltered, minute) {
     const filteredPm25 = solverFiltered.concentrationAt(minute);
     const unfilteredPm25 = solverUnfiltered.concentrationAt(minute);
@@ -1147,14 +1220,17 @@
       return { count: 0, answer: "None.", detail: "The other purifiers in your plan already move enough clean air." };
     }
     const count = plan.boxesNeeded;
-    let status = `Your plan has ${plan.plannedBoxes}, so you are covered.`;
-    if (plan.plannedBoxes < count) {
-      status = `Your plan has ${plan.plannedBoxes}, so add ${count - plan.plannedBoxes}.`;
+    const additional = count - plan.plannedBoxes;
+    let status;
+    if (additional <= 0) {
+      status = `${plan.plannedBoxes} planned, 0 more needed.`;
+    } else {
+      status = `${plan.plannedBoxes} planned, ${additional} more needed.`;
     }
     return {
       count,
       answer: `Build ${count}.`,
-      detail: `${status} ${count === 1 ? "One box" : `${count} boxes`}${plan.otherCfm > 0 ? " with your other purifiers" : ""} can clean this ${place}'s air at least ${CLEAN_ROOM_TARGET_EACH} times an hour, at about $${plan.partsCost} in parts.`
+      detail: `${status} ${count === 1 ? "One box" : `${count} boxes`}${plan.otherCfm > 0 ? " with your other purifiers" : ""} can clean this ${place}'s air at least ${CLEAN_ROOM_TARGET_EACH} times an hour, at about $${plan.partsCost} in parts total.`
     };
   }
 
@@ -1584,7 +1660,7 @@
     return {
       quickAnswers: [
         {
-          question: `Is this ${answers.place} OK?`,
+          question: `Will this ${answers.place} reach the modeled Good range?`,
           answer: answers.room.answer,
           detail: answers.room.detail
         },
@@ -2284,10 +2360,14 @@
     return points;
   }
 
-  // Plans a multi-room rollout from the active room's exact CADR and unit counts.
-  // DIY uses the box plan's measured-smoke box count per room. Commercial uses
-  // classroom HEPA units matched to the same CADR target. Every number is derived
-  // from the existing presets and economics engine; nothing is fabricated.
+  // Plans a multi-room rollout as two standalone from-scratch purchases sized
+  // against one shared room requirement. The active plan's flow is preserved
+  // separately as plannedCadrCfm; it never credits existing units in the quote.
+  // The shared minimum target inverts makeSolver: the smallest CADR that both
+  // reaches 5 eACH and holds the settled room at or below the Good threshold,
+  // using infiltration a, penetration p, deposition k, resolved outdoor PM2.5,
+  // and the continuous source Q only. A timed spike still appears in the room
+  // model but does not inflate the from-scratch purchase target.
   function planSchoolFleetRollout(result, options) {
     if (!result || !result.fleet || !result.room || !result.boxPlan) {
       throw new Error("A simulation result is required for fleet rollout planning.");
@@ -2308,21 +2388,84 @@
       throw new Error("Electricity rate must be nonnegative and at most 2 dollars per kWh.");
     }
 
-    // Per-room CADR target comes from the active room's planned fleet. When the
-    // plan has no purifiers yet, fall back to the CADR the box plan recommends.
+    const n = result.input;
+    const volumeFt3 = result.room.volumeFt3;
+    const volumeM3 = result.room.volumeM3;
+    const a = result.infiltration.ach;
+    const p = n.penetrationFactor;
+    const k = n.depositionRatePerHour;
+    const outdoor = n.outdoorPm25Resolved;
+    const continuousRate = n.indoorSource.continuous ? n.indoorSource.rateUgPerHour : 0;
     const plannedCadrCfm = result.fleet.totalCadrCfm;
-    const targetCadrCfm = plannedCadrCfm > 0
-      ? plannedCadrCfm
-      : (result.boxPlan.boxesNeeded !== null ? result.boxPlan.boxesNeeded * CR_BOX_MEASURED_SMOKE_CFM : CLEAN_ROOM_TARGET_EACH * result.room.volumeFt3 / 60);
 
-    // DIY: boxes per room from the box plan (EPA measured 401 CFM per box in smoke).
-    const diyBoxesPerRoom = result.boxPlan.boxesNeeded !== null && result.boxPlan.boxesNeeded > 0
-      ? result.boxPlan.boxesNeeded
-      : Math.max(1, Math.ceil(targetCadrCfm / CR_BOX_MEASURED_SMOKE_CFM));
+    // Shared minimum CADR: invert the steady-state solver. The settled room is
+    //   Css = (a * p * Cout + Q / Vm3) / (a + k + CADR * 60 / Vft3)
+    // Requiring Css <= 9.0 gives CADR >= Vft3/60 * ((a*p*Cout + Q/Vm3)/9 - a - k).
+    // The 5 eACH floor applies whenever the Good-threshold term is smaller.
+    const targetCadrCfm = (volumeFt3 / 60) * Math.max(CLEAN_ROOM_TARGET_EACH, (((a * p * outdoor) + (continuousRate / volumeM3)) / GOOD_THRESHOLD_PM25 - a - k));
 
-    // Commercial: classroom HEPA units (450 CFM) matched to the same CADR target.
+    // Size each strategy independently from scratch: the smallest integer count
+    // whose delivered flow meets the target AND whose solved steady state stays
+    // at or below Good. Verify the count passes at full precision and the
+    // predecessor fails, against the same solver the room model uses.
+    function sizeStrategy(cfmPerUnit) {
+      for (let count = 1; count <= MAX_RECOMMENDED_BOXES; count += 1) {
+        const deliveredCfm = count * cfmPerUnit;
+        if (deliveredCfm < targetCadrCfm) {
+          continue;
+        }
+        const solver = makeSolver(n, deliveredCfm);
+        const steady = solver.steadyStateForRate(solver.longTermSourceRate);
+        if (steady <= GOOD_THRESHOLD_PM25) {
+          // Confirm the predecessor genuinely fails at full precision.
+          if (count > 1) {
+            const prevCfm = (count - 1) * cfmPerUnit;
+            const prevSolver = makeSolver(n, prevCfm);
+            const prevSteady = prevSolver.steadyStateForRate(prevSolver.longTermSourceRate);
+            const prevEach = (prevCfm * 60) / volumeFt3;
+            const prevPasses = prevCfm >= targetCadrCfm && prevSteady <= GOOD_THRESHOLD_PM25 && prevEach >= CLEAN_ROOM_TARGET_EACH;
+            if (prevPasses) {
+              continue;
+            }
+          }
+          return { count, deliveredCfm, steadyPm25: steady };
+        }
+      }
+      return null;
+    }
+
+    const diySizing = sizeStrategy(CR_BOX_MEASURED_SMOKE_CFM);
     const commercialPreset = CLEANER_PRESETS.commercial_classroom;
-    const commercialUnitsPerRoom = Math.max(1, Math.ceil(targetCadrCfm / commercialPreset.cfm));
+    const commercialSizing = sizeStrategy(commercialPreset.cfm);
+
+    // Fleet-only unavailable state when either strategy needs more than the cap.
+    if (diySizing === null || commercialSizing === null) {
+      return {
+        roomCount,
+        budgetCap,
+        hoursPerDay,
+        electricityRatePerKwh,
+        years: FLEET_YEARS,
+        targetCadrCfm,
+        plannedCadrCfm,
+        roomVolumeFt3: volumeFt3,
+        available: false,
+        unavailableReason: "Either strategy needs more than 20 units per room, so no honest side-by-side comparison fits the planner's cap.",
+        diy: {
+          label: "DIY Corsi-Rosenthal fleet",
+          requiredUnits: diySizing === null ? null : diySizing.count
+        },
+        commercial: {
+          label: "Commercial HEPA fleet",
+          requiredUnits: commercialSizing === null ? null : commercialSizing.count
+        }
+      };
+    }
+
+    const diyBoxesPerRoom = diySizing.count;
+    const commercialUnitsPerRoom = commercialSizing.count;
+    const diyDeliveredCfm = diySizing.deliveredCfm;
+    const commercialDeliveredCfm = commercialSizing.deliveredCfm;
 
     const diyCleaners = [{ type: "corsi_rosenthal", count: diyBoxesPerRoom, speed: "medium" }];
     const commercialCleaners = [{ type: "commercial_classroom", count: commercialUnitsPerRoom }];
@@ -2348,6 +2491,12 @@
       ? Math.min(roomCount, Math.floor(budgetCap / commercialPerRoom.totalCost))
       : 0;
 
+    // Cost per 100 CFM uses the actual sizing flow each strategy delivers, not
+    // the 450 CFM planning preset, so the two fleets are compared on the flow
+    // they were actually sized to buy.
+    const diyCostPer100Cfm = diyDeliveredCfm > 0 ? (diyPerRoom.totalCost * 100) / diyDeliveredCfm : Infinity;
+    const commercialCostPer100Cfm = commercialDeliveredCfm > 0 ? (commercialPerRoom.totalCost * 100) / commercialDeliveredCfm : Infinity;
+
     return {
       roomCount,
       budgetCap,
@@ -2355,12 +2504,16 @@
       electricityRatePerKwh,
       years: FLEET_YEARS,
       targetCadrCfm,
-      roomVolumeFt3: result.room.volumeFt3,
+      plannedCadrCfm,
+      roomVolumeFt3: volumeFt3,
+      available: true,
       diy: {
         label: "DIY Corsi-Rosenthal fleet",
         unitsPerRoom: diyBoxesPerRoom,
         unitLabel: diyBoxesPerRoom === 1 ? "box" : "boxes",
         totalUnits: diyBoxesPerRoom * roomCount,
+        deliveredCadrCfm: diyDeliveredCfm,
+        cfmPerUnit: CR_BOX_MEASURED_SMOKE_CFM,
         perRoomCost: diyPerRoom.totalCost,
         perRoomUpfront: diyPerRoom.upfrontCost,
         perRoomFilterCost: diyPerRoom.replacementFilterCost,
@@ -2370,13 +2523,15 @@
         cumulative: diyCumulative,
         roomsInBudget: diyRoomsInBudget,
         budgetCoversAll: budgetCap > 0 && diyRoomsInBudget >= roomCount,
-        costPer100Cfm: diyPerRoom.costPer100Cfm
+        costPer100Cfm: diyCostPer100Cfm
       },
       commercial: {
         label: "Commercial HEPA fleet",
         unitsPerRoom: commercialUnitsPerRoom,
         unitLabel: commercialUnitsPerRoom === 1 ? "unit" : "units",
         totalUnits: commercialUnitsPerRoom * roomCount,
+        deliveredCadrCfm: commercialDeliveredCfm,
+        cfmPerUnit: commercialPreset.cfm,
         perRoomCost: commercialPerRoom.totalCost,
         perRoomUpfront: commercialPerRoom.upfrontCost,
         perRoomFilterCost: commercialPerRoom.replacementFilterCost,
@@ -2386,19 +2541,25 @@
         cumulative: commercialCumulative,
         roomsInBudget: commercialRoomsInBudget,
         budgetCoversAll: budgetCap > 0 && commercialRoomsInBudget >= roomCount,
-        costPer100Cfm: commercialPerRoom.costPer100Cfm
+        costPer100Cfm: commercialCostPer100Cfm
       },
       savings: {
         fleetFiveYear: commercialFleetTotalCost - diyFleetTotalCost,
         fleetUpfront: commercialFleetUpfront - diyFleetUpfront,
         perRoomFiveYear: commercialPerRoom.totalCost - diyPerRoom.totalCost,
-        per100Cfm: commercialPerRoom.costPer100Cfm - diyPerRoom.costPer100Cfm
+        per100Cfm: commercialCostPer100Cfm - diyCostPer100Cfm
       }
     };
   }
 
   function exportFleetRolloutCsv(plan) {
-    if (!plan || !plan.diy || !plan.commercial) {
+    if (!plan) {
+      throw new Error("A fleet rollout plan is required for CSV export.");
+    }
+    if (plan.available === false) {
+      throw new Error("The fleet comparison is unavailable for this room; no CSV is exported.");
+    }
+    if (!plan.diy || !plan.commercial) {
       throw new Error("A fleet rollout plan is required for CSV export.");
     }
     const rows = [[
@@ -2406,6 +2567,9 @@
       "units_per_room",
       "total_units",
       "room_count",
+      "required_cadr_cfm_per_room",
+      "delivered_cadr_cfm_per_room",
+      "cfm_per_unit",
       "upfront_cost_usd",
       "filter_cost_5y_usd",
       "electricity_cost_5y_usd",
@@ -2423,6 +2587,9 @@
         strategy.unitsPerRoom,
         strategy.totalUnits,
         plan.roomCount,
+        roundTo(plan.targetCadrCfm, 4),
+        roundTo(strategy.deliveredCadrCfm, 4),
+        roundTo(strategy.cfmPerUnit, 4),
         roundTo(strategy.fleetUpfront, 2),
         roundTo(strategy.perRoomFilterCost * plan.roomCount, 2),
         roundTo(strategy.perRoomElectricityCost * plan.roomCount, 2),
@@ -2440,6 +2607,9 @@
       "",
       "",
       plan.roomCount,
+      roundTo(plan.targetCadrCfm, 4),
+      "",
+      "",
       roundTo(plan.savings.fleetUpfront, 2),
       "",
       "",
@@ -2466,14 +2636,32 @@
 
   // Print and Markdown section summarizing the fleet rollout plan.
   function fleetRolloutPrintContent(plan) {
-    if (!plan || !plan.diy || !plan.commercial) {
+    if (!plan) {
       throw new Error("A fleet rollout plan is required for print content.");
     }
+    if (plan.available === false) {
+      return {
+        title: "Multi-room fleet rollout and 5-year budget",
+        items: [
+          `Building size: ${plan.roomCount} ${plan.roomCount === 1 ? "room" : "rooms"}.`,
+          plan.unavailableReason,
+          "The main room forecast above is unaffected."
+        ]
+      };
+    }
+    if (!plan.diy || !plan.commercial) {
+      throw new Error("A fleet rollout plan is required for print content.");
+    }
+    const savingsLabel = plan.savings.fleetFiveYear > 0
+      ? `Five-year savings with DIY: $${roundTo(plan.savings.fleetFiveYear, 2)}`
+      : (plan.savings.fleetFiveYear < 0
+        ? `DIY costs more by $${roundTo(-plan.savings.fleetFiveYear, 2)}`
+        : "Same cost for both fleets");
     const items = [
-      `Building size: ${plan.roomCount} ${plan.roomCount === 1 ? "room" : "rooms"} at ${roundTo(plan.targetCadrCfm, 0)} CFM clean-air target per room.`,
-      `${plan.diy.label}: ${plan.diy.unitsPerRoom} ${plan.diy.unitLabel} per room, ${plan.diy.totalUnits} total. Upfront $${roundTo(plan.diy.fleetUpfront, 2)}, five-year total $${roundTo(plan.diy.fleetTotalCost, 2)} ($${roundTo(plan.diy.perRoomCost, 2)} per room).`,
-      `${plan.commercial.label}: ${plan.commercial.unitsPerRoom} ${plan.commercial.unitLabel} per room, ${plan.commercial.totalUnits} total. Upfront $${roundTo(plan.commercial.fleetUpfront, 2)}, five-year total $${roundTo(plan.commercial.fleetTotalCost, 2)} ($${roundTo(plan.commercial.perRoomCost, 2)} per room).`,
-      `Five-year savings with DIY: $${roundTo(plan.savings.fleetFiveYear, 2)} across ${plan.roomCount} ${plan.roomCount === 1 ? "room" : "rooms"} ($${roundTo(plan.savings.perRoomFiveYear, 2)} per room).`
+      `Building size: ${plan.roomCount} ${plan.roomCount === 1 ? "room" : "rooms"} at ${roundTo(plan.targetCadrCfm, 0)} CFM required clean-air per room, sized from scratch.`,
+      `${plan.diy.label}: ${plan.diy.unitsPerRoom} ${plan.diy.unitLabel} per room at ${roundTo(plan.diy.cfmPerUnit, 0)} CFM each, delivering ${roundTo(plan.diy.deliveredCadrCfm, 0)} CFM, ${plan.diy.totalUnits} total. Upfront $${roundTo(plan.diy.fleetUpfront, 2)}, five-year total $${roundTo(plan.diy.fleetTotalCost, 2)} ($${roundTo(plan.diy.perRoomCost, 2)} per room).`,
+      `${plan.commercial.label}: ${plan.commercial.unitsPerRoom} ${plan.commercial.unitLabel} per room at ${roundTo(plan.commercial.cfmPerUnit, 0)} CFM each, delivering ${roundTo(plan.commercial.deliveredCadrCfm, 0)} CFM, ${plan.commercial.totalUnits} total. Upfront $${roundTo(plan.commercial.fleetUpfront, 2)}, five-year total $${roundTo(plan.commercial.fleetTotalCost, 2)} ($${roundTo(plan.commercial.perRoomCost, 2)} per room).`,
+      `${savingsLabel} across ${plan.roomCount} ${plan.roomCount === 1 ? "room" : "rooms"} ($${roundTo(Math.abs(plan.savings.perRoomFiveYear), 2)} per room).`
     ];
     if (plan.budgetCap > 0) {
       items.push(`Budget cap $${roundTo(plan.budgetCap, 2)}: DIY covers ${plan.diy.roomsInBudget} of ${plan.roomCount} rooms${plan.diy.budgetCoversAll ? " (full coverage)" : ""}; commercial HEPA covers ${plan.commercial.roomsInBudget} of ${plan.roomCount} rooms${plan.commercial.budgetCoversAll ? " (full coverage)" : ""}.`);
@@ -2576,7 +2764,9 @@
         const doseThisStep = lossRate > 0
           ? (css * dtHours) + ((c - css) * (1 - decay) / lossRate)
           : c * dtHours;
-        cumulativeDose += doseThisStep;
+        // Record the dose accumulated BEFORE this hour's step, so the point at
+        // hour h carries the exposure through the end of hour h-1. Hour 0 shows
+        // zero. The final point at hour 24 uses the full 24-hour total below.
         points.push({
           hour,
           outdoorPm25: cOut,
@@ -2585,6 +2775,7 @@
           stepDoseUgHPerM3: doseThisStep,
           cumulativeDoseUgHPerM3: cumulativeDose
         });
+        cumulativeDose += doseThisStep;
         c = cNext;
       }
       return { points, finalConcentration: c, cumulativeDoseUgHPerM3: cumulativeDose };
@@ -2821,6 +3012,7 @@
     validateInput,
     simulateRoom,
     plainAnswers,
+    boxSensitivity,
     durationText,
     replacementCount,
     analyzeEconomics,

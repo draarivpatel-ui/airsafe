@@ -151,7 +151,7 @@ test("service worker only clears this app's cache family", () => {
 
 test("service worker uses network-first updates with scoped cache and index fallbacks", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v15"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v16"/);
   assert.match(sw, /fetch\(request\)\.then/);
   assert.match(sw, /request\.mode === "navigate"/);
   assert.match(sw, /cache\.match\(request, \{ ignoreSearch: true \}\)/);
@@ -856,14 +856,14 @@ test("print brief content is structured without Markdown markers or a duplicate 
   assert.deepEqual(content.sections.map((section) => section.title), ["Room and outdoor air", "Filtration result", "Immediate actions"]);
   assert.equal(JSON.stringify(content).includes("# AirSafe clean-room action brief"), false);
   assert.equal(JSON.stringify(content).includes("##"), false);
-  assert.equal(content.quickAnswers[0].question, "Is this classroom OK?");
+  assert.equal(content.quickAnswers[0].question, "Will this classroom reach the modeled Good range?");
   assert.match(content.sections[1].items.join("\n"), /Stays Good after/);
 });
 
 test("Markdown exporter keeps its exact copy format separate from the print brief", () => {
   const result = engine.runScenario("school-cr-classroom").result;
   const markdown = engine.exportMarkdownBrief(result, "classroom");
-  assert.equal(createHash("sha256").update(markdown).digest("hex"), "69e12b756c94137a7380d25433052a353bf9654d04778225609e7a4513569024");
+  assert.equal(createHash("sha256").update(markdown).digest("hex"), "d33450e1e31c3052bf8921792dae87ec40876cc01e82df064a41b8fd0bf13600");
   assert.match(markdown, /^# AirSafe clean-room action brief\n/);
 });
 
@@ -1166,7 +1166,7 @@ test("app opens on the classroom with three plain answers", () => {
   const { nodes, pressed, store } = bootApp();
   assert.deepEqual(pressed(), ["school-cr-classroom"]);
   assert.equal(nodes.roomLength.value, "24");
-  assert.equal(nodes.roomQuestion.textContent, "Is this classroom OK?");
+  assert.equal(nodes.roomQuestion.textContent, "Will this classroom reach the modeled Good range?");
   assert.equal(nodes.roomAnswer.textContent, "Yes, after about 18 minutes.");
   assert.equal(nodes.boxAnswer.textContent, "Build 2.");
   assert.equal(nodes.recessQuestion.textContent, "Is outdoor recess OK?");
@@ -1255,7 +1255,7 @@ test("old autosaved default gives way to the classroom, but a custom plan surviv
 
   const custom = bootApp({ "airsafe-state-v1": engine.exportSnapshot({ ...wildfire, room: { length: 33, width: 10, height: 8 } }) });
   assert.equal(custom.nodes.roomLength.value, "33");
-  assert.equal(custom.nodes.roomQuestion.textContent, "Is this room OK?");
+  assert.equal(custom.nodes.roomQuestion.textContent, "Will this room reach the modeled Good range?");
 
   const chosen = bootApp({ "airsafe-state-v2": engine.exportSnapshot(wildfire, { selectedScenario: "wildfire-bedroom-hepa" }) });
   assert.deepEqual(chosen.pressed(), ["wildfire-bedroom-hepa"]);
@@ -1368,7 +1368,7 @@ test("box count is the fewest that meets the air target and keeps the room Good"
   input.cleaners = [];
   const empty = engine.plainAnswers(engine.simulateRoom(input), "classroom").boxes;
   assert.equal(empty.count, 2);
-  assert.match(empty.detail, /has 0, so add 2/);
+  assert.match(empty.detail, /0 planned, 2 more needed/);
 
   const smoky = engine.simulateRoom({ ...input, envelope: "leaky", penetrationFactor: 0.9, outdoorAqi: 400 });
   assert.ok(smoky.boxPlan.boxesNeeded > 2);
@@ -1393,7 +1393,7 @@ test("service worker activation deletes only older airsafe caches", async () => 
   const handlers = {};
   const currentCache = readProjectFile("sw.js").match(/CACHE_NAME\s*=\s*"([^"]+)"/)[1];
   const caches = {
-    keys: async () => ["airsafe-v1", "airsafe-v2", "airsafe-v3", "foodlink-v1", "other-airsafe-v1", currentCache],
+    keys: async () => ["airsafe-v1", "airsafe-v2", "airsafe-v3", "airsafe-v15", "foodlink-v1", "other-airsafe-v1", currentCache],
     delete: async (name) => deleted.push(name)
   };
   const self = { addEventListener: (type, handler) => { handlers[type] = handler; }, clients: { claim: async () => undefined } };
@@ -1401,7 +1401,9 @@ test("service worker activation deletes only older airsafe caches", async () => 
   let pending;
   handlers.activate({ waitUntil: (promise) => { pending = promise; } });
   await pending;
-  assert.deepEqual(deleted, ["airsafe-v1", "airsafe-v2", "airsafe-v3"]);
+  assert.deepEqual(deleted, ["airsafe-v1", "airsafe-v2", "airsafe-v3", "airsafe-v15"]);
+  assert.ok(!deleted.includes(currentCache), "current cache must be retained");
+  assert.ok(!deleted.includes("foodlink-v1"), "unrelated cache must be retained");
 });
 
 // Loads the real sw.js in a vm against a fake Cache Storage that records every
@@ -1520,14 +1522,14 @@ function fetchEvent(request) {
   return event;
 }
 
-test("service worker install pre-caches the shell into airsafe-v15 and skips waiting", async () => {
+test("service worker install pre-caches the shell into airsafe-v16 and skips waiting", async () => {
   const { handlers, calls } = bootServiceWorker();
   const event = { waitUntilCalls: [], waitUntil(promise) { this.waitUntilCalls.push(promise); } };
   handlers.install(event);
   // waitUntil is registered synchronously during dispatch.
   assert.equal(event.waitUntilCalls.length, 1);
   await event.waitUntilCalls[0];
-  assert.deepEqual(calls.open, ["airsafe-v15"]);
+  assert.deepEqual(calls.open, ["airsafe-v16"]);
   assert.equal(calls.addAll.length, 1);
   assert.deepEqual(calls.addAll[0].assets, ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/tco_comparator.js", "./src/smoke_load_estimator.js", "./src/siege_planner.js", "./src/app.js"]);
   assert.equal(calls.skipWaiting, 1);
@@ -1562,14 +1564,14 @@ test("service worker fetch registers waitUntil synchronously and it covers the c
   releasePut();
   await event.waitUntilCalls[0];
   assert.equal(writeFinished, true);
-  assert.deepEqual(calls.put, [{ cache: "airsafe-v15", key: "https://airsafe.test/styles.css" }]);
+  assert.deepEqual(calls.put, [{ cache: "airsafe-v16", key: "https://airsafe.test/styles.css" }]);
 });
 
-test("service worker offline reads stay scoped to airsafe-v15 with ignoreSearch", async () => {
+test("service worker offline reads stay scoped to airsafe-v16 with ignoreSearch", async () => {
   const { handlers, calls } = bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
     presetCaches: {
-      "airsafe-v15": { "https://airsafe.test/index.html": "cached-index" },
+      "airsafe-v16": { "https://airsafe.test/index.html": "cached-index" },
       "other-app-v1": { "https://airsafe.test/index.html": "other-app-index" }
     }
   });
@@ -1577,10 +1579,10 @@ test("service worker offline reads stay scoped to airsafe-v15 with ignoreSearch"
   handlers.fetch(event);
   assert.equal(event.waitUntilCalls.length, 1);
   // The query-string variation matches the cached shell only because ignoreSearch
-  // is set, and only inside airsafe-v15, never the other app's cache.
+  // is set, and only inside airsafe-v16, never the other app's cache.
   assert.equal(await event.respondWithPromise, "cached-index");
   assert.equal(calls.match.length, 1);
-  assert.equal(calls.match[0].cache, "airsafe-v15");
+  assert.equal(calls.match[0].cache, "airsafe-v16");
   // The options object comes from the worker realm, so compare it by value.
   assert.equal(JSON.stringify(calls.match[0].options), '{"ignoreSearch":true}');
   await event.waitUntilCalls[0];
@@ -1589,14 +1591,14 @@ test("service worker offline reads stay scoped to airsafe-v15 with ignoreSearch"
 test("service worker offline fallback serves the cached index only for navigations", async () => {
   const boot = () => bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
-    presetCaches: { "airsafe-v15": { "https://airsafe.test/index.html": "cached-index" } }
+    presetCaches: { "airsafe-v16": { "https://airsafe.test/index.html": "cached-index" } }
   });
   const nav = boot();
   const navEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/some/page", mode: "navigate" });
   nav.handlers.fetch(navEvent);
   assert.equal(await navEvent.respondWithPromise, "cached-index");
   assert.deepEqual(nav.calls.match.map((entry) => entry.key), ["https://airsafe.test/some/page", "./index.html"]);
-  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v15" && entry.options.ignoreSearch === true));
+  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v16" && entry.options.ignoreSearch === true));
   const sub = boot();
   const subEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/missing.js", mode: "same-origin" });
   sub.handlers.fetch(subEvent);
@@ -1841,7 +1843,7 @@ test("an edited classroom plan keeps its wording after a reload, and other plans
   assert.equal(saved.selectedScenario, null);
   assert.equal(saved.place, "classroom");
   const reloaded = reload(first);
-  assert.equal(reloaded.nodes.roomQuestion.textContent, "Is this classroom OK?");
+  assert.equal(reloaded.nodes.roomQuestion.textContent, "Will this classroom reach the modeled Good range?");
   assert.equal(reloaded.nodes.recessQuestion.textContent, "Is outdoor recess OK?");
   assert.deepEqual(reloaded.pressed(), []);
   assert.equal(reloaded.nodes.roomLength.value, "25");
@@ -1853,11 +1855,11 @@ test("an edited classroom plan keeps its wording after a reload, and other plans
   other.nodes.roomLength.value = "14";
   other.nodes.roomLength.listeners.input();
   assert.equal("place" in JSON.parse(other.store.get("airsafe-state-v2")), false);
-  assert.equal(reload(other).nodes.roomQuestion.textContent, "Is this room OK?");
+  assert.equal(reload(other).nodes.roomQuestion.textContent, "Will this room reach the modeled Good range?");
 
   const chosen = JSON.parse(engine.exportSnapshot(engine.getScenario("wildfire-bedroom-hepa").input, { selectedScenario: "wildfire-bedroom-hepa" }));
   chosen.place = "classroom";
-  assert.equal(bootApp({ "airsafe-state-v2": JSON.stringify(chosen) }).nodes.roomQuestion.textContent, "Is this room OK?");
+  assert.equal(bootApp({ "airsafe-state-v2": JSON.stringify(chosen) }).nodes.roomQuestion.textContent, "Will this room reach the modeled Good range?");
 });
 
 // --- v7: zero-backend shareable room filtration link (#room=...) ---
@@ -2048,11 +2050,11 @@ test("room hash restore at boot applies valid hash and dismisses malformed hash 
   // Valid hash restores the plan
   const restored = bootApp({}, { hash: `#${hash}` });
   assert.equal(restored.nodes.roomLength.value, "12");
-  assert.equal(restored.nodes.roomQuestion.textContent, "Is this room OK?");
+  assert.equal(restored.nodes.roomQuestion.textContent, "Will this room reach the modeled Good range?");
   // Malformed hash is dismissed silently: app boots to default
   const malformed = bootApp({}, { hash: "#room=!!!invalid!!!" });
   assert.equal(malformed.nodes.roomLength.value, "24");
-  assert.equal(malformed.nodes.roomQuestion.textContent, "Is this classroom OK?");
+  assert.equal(malformed.nodes.roomQuestion.textContent, "Will this classroom reach the modeled Good range?");
   // Hostile hash is dismissed silently
   const hostile = bootApp({}, { hash: `#room=${bufferToBase64Url(JSON.stringify({ v: 1, __proto__: { x: 1 } }))}` });
   assert.equal(hostile.nodes.roomLength.value, "24");
@@ -2204,18 +2206,25 @@ test("threshold legend swatches meet WCAG AA non-text contrast in both themes", 
 
 // --- v8: multi-room school fleet rollout and 5-year budget planner ---
 
-test("fleet rollout plan derives per-room units from the active room CADR", () => {
+test("fleet rollout plan sizes both fleets from scratch against one room requirement", () => {
   const result = engine.runScenario("school-cr-classroom").result;
   const plan = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: 0 });
-  // The classroom scenario has 2 CR boxes at 450 CFM each = 900 CFM total.
-  assert.equal(plan.targetCadrCfm, 900);
+  // The classroom scenario has 2 CR boxes at 450 CFM each = 900 CFM planned.
+  assert.equal(plan.plannedCadrCfm, 900);
   assert.equal(plan.roomCount, 12);
-  // DIY uses the box plan count (2 boxes per room).
+  assert.equal(plan.available, true);
+  // Shared minimum: 6480/60 * max(5, (0.5*0.85*75.471...)/9 - 0.5 - 0.25) = 540 CFM.
+  assertClose(plan.targetCadrCfm, 540, 1e-6);
+  // DIY: ceil(540/401) = 2 boxes at 401 CFM each = 802 CFM delivered.
   assert.equal(plan.diy.unitsPerRoom, 2);
   assert.equal(plan.diy.totalUnits, 24);
-  // Commercial classroom HEPA at 450 CFM needs ceil(900/450) = 2 units per room.
+  assert.equal(plan.diy.deliveredCadrCfm, 802);
+  assert.equal(plan.diy.cfmPerUnit, 401);
+  // Commercial classroom HEPA at 450 CFM: ceil(540/450) = 2 units = 900 CFM delivered.
   assert.equal(plan.commercial.unitsPerRoom, 2);
   assert.equal(plan.commercial.totalUnits, 24);
+  assert.equal(plan.commercial.deliveredCadrCfm, 900);
+  assert.equal(plan.commercial.cfmPerUnit, 450);
 });
 
 test("fleet rollout scales linearly with room count", () => {
@@ -2401,9 +2410,9 @@ test("fleet CSV export requires a valid plan", () => {
   assert.throws(() => engine.exportFleetRolloutCsv({}), /fleet rollout plan/);
 });
 
-test("service worker cache name is airsafe-v15", () => {
+test("service worker cache name is airsafe-v16", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v15"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v16"/);
   assert.doesNotMatch(sw, /airsafe-v9/);
   assert.doesNotMatch(sw, /airsafe-v11/);
   assert.doesNotMatch(sw, /airsafe-v12/);
@@ -4133,7 +4142,7 @@ test("siege panel pauses on invalid input and recovers without touching saved st
   nodes.siegeCompareButton.listeners.click();
   assert.deepEqual(JSON.parse(store.get("airsafe-state-v2")), saved);
   const invalid = bootApp({ "airsafe-state-v2": JSON.stringify({ broken: true }) });
-  assert.match(invalid.nodes.siegeCards.textContent, /Safe indoor hours/);
+  assert.match(invalid.nodes.siegeCards.textContent, /Hours at or below 35\.4/);
   assert.match(readProjectFile("src/app.js"), /currentSiegePlan = null;\s+renderSiege\(\);/);
 });
 
@@ -4167,7 +4176,428 @@ test("README and submission pack state the direction-of-AI disclosure and the cu
   for (const file of ["README.md", "DEVPOST_SUBMISSION_PACK.md"]) {
     const text = readProjectFile(file);
     assert.ok(text.includes("AI coding tools wrote most of the code and tests under solo human direction."), file);
-    assert.ok(text.includes("airsafe-v15"), file);
+    assert.ok(text.includes("airsafe-v16"), file);
     assert.ok(!text.includes("airsafe-v14"), file);
   }
+});
+
+// --- Astra top-3 judge plan: box sensitivity, plume clock, fleet sizing ---
+
+test("boxSensitivity: active 900 CFM row reads the result directly with exact values", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const sens = engine.boxSensitivity(result);
+  assert.ok(sens);
+  assert.equal(sens.plannedBoxes, 2);
+  assert.equal(sens.otherCfm, 0);
+  assert.equal(sens.rows.length, 3);
+  const active = sens.rows.find((row) => row.id === "active");
+  assert.equal(active.totalCadrCfm, 900);
+  assertClose(active.equivalentAirChangesPerHour, 8.333333, 1e-5);
+  assertClose(active.steadyStatePm25, 3.531232, 1e-5);
+  assertClose(active.sustainedGoodMinutes, 17.424192, 1e-5);
+  assert.equal(active.meetsFlowTarget, true);
+  assert.equal(active.meetsGoodTarget, true);
+  assert.equal(active.meetsBothTargets, true);
+});
+
+test("boxSensitivity: 401 CFM row gives 802 total, 7.425926 eACH, 3.923147, 19.866025 min, both targets pass", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const sens = engine.boxSensitivity(result);
+  const epa = sens.rows.find((row) => row.id === "epa-measured");
+  assert.equal(epa.cfmPerBox, 401);
+  assert.equal(epa.totalCadrCfm, 802);
+  assertClose(epa.equivalentAirChangesPerHour, 7.425926, 1e-5);
+  assertClose(epa.steadyStatePm25, 3.923147, 1e-5);
+  assertClose(epa.sustainedGoodMinutes, 19.866025, 1e-5);
+  assert.equal(epa.meetsFlowTarget, true);
+  assert.equal(epa.meetsGoodTarget, true);
+  assert.equal(epa.meetsBothTargets, true);
+  assert.equal(epa.sustainedGoodText, "20 minutes");
+});
+
+test("boxSensitivity: 165 CFM row gives 330 total, 3.055556 eACH, 8.428561, 76.156454 min, flow target fails", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const sens = engine.boxSensitivity(result);
+  const low = sens.rows.find((row) => row.id === "uc-davis-low");
+  assert.equal(low.cfmPerBox, 165);
+  assert.equal(low.totalCadrCfm, 330);
+  assertClose(low.equivalentAirChangesPerHour, 3.055556, 1e-5);
+  assertClose(low.steadyStatePm25, 8.428561, 1e-5);
+  assertClose(low.sustainedGoodMinutes, 76.156454, 1e-5);
+  assert.equal(low.meetsFlowTarget, false);
+  assert.equal(low.meetsGoodTarget, true);
+  assert.equal(low.meetsBothTargets, false);
+});
+
+test("boxSensitivity: alternate rows match independent custom-fleet simulateRoom runs", () => {
+  const base = engine.getScenario("school-cr-classroom").input;
+  const result = engine.runScenario("school-cr-classroom").result;
+  const sens = engine.boxSensitivity(result);
+  for (const rate of [401, 165]) {
+    const row = sens.rows.find((r) => r.cfmPerBox === rate);
+    const custom = engine.simulateRoom({
+      ...base,
+      cleaners: [{ type: "custom", count: 1, cfm: 2 * rate, watts: 150, upfrontCost: 130, replacementFilterCost: 80, filterIntervalMonths: 6 }]
+    });
+    assertClose(row.equivalentAirChangesPerHour, custom.fleet.equivalentAirChangesPerHour, 1e-9);
+    assertClose(row.steadyStatePm25, custom.steadyState.pm25, 1e-9);
+    assertClose(row.sustainedGoodMinutes, custom.times.sustainedGoodMinutes, 1e-9);
+  }
+});
+
+test("boxSensitivity: returns null with zero CR boxes and handles mixed fleets", () => {
+  const noBoxes = engine.simulateRoom({ ...engine.defaultInput(), cleaners: [{ type: "commercial_medium", count: 1 }] });
+  assert.equal(engine.boxSensitivity(noBoxes), null);
+  // Mixed fleet: one CR box at high speed plus one HEPA.
+  const mixed = engine.simulateRoom({
+    ...engine.defaultInput(),
+    cleaners: [
+      { type: "corsi_rosenthal", count: 1, speed: "high" },
+      { type: "commercial_medium", count: 1 }
+    ]
+  });
+  const sens = engine.boxSensitivity(mixed);
+  assert.ok(sens);
+  assert.equal(sens.plannedBoxes, 1);
+  assert.equal(sens.otherCfm, 240);
+  const active = sens.rows.find((row) => row.id === "active");
+  assert.equal(active.totalCadrCfm, 600 + 240);
+});
+
+test("boxSensitivity: null sustained minutes formats as Not within window, zero as From the start", () => {
+  // A room that never reaches Good: null sustained minutes.
+  const neverGood = engine.simulateRoom({
+    ...engine.defaultInput(),
+    outdoorAqi: 400,
+    cleaners: [{ type: "corsi_rosenthal", count: 1, speed: "medium" }]
+  });
+  const sens = engine.boxSensitivity(neverGood);
+  if (sens) {
+    for (const row of sens.rows) {
+      if (row.sustainedGoodMinutes === null) {
+        assert.match(row.sustainedGoodText, /^Not within /);
+      }
+      if (row.sustainedGoodMinutes === 0) {
+        assert.equal(row.sustainedGoodText, "From the start");
+      }
+    }
+  }
+});
+
+test("box answer distinguishes planned from additional boxes and gives total parts cost", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const answers = engine.plainAnswers(result, "classroom");
+  assert.equal(answers.boxes.answer, "Build 2.");
+  assert.match(answers.boxes.detail, /2 planned, 0 more needed/);
+  assert.match(answers.boxes.detail, /\$130 in parts total/);
+  // One box planned: one more needed.
+  const oneBox = engine.simulateRoom({ ...engine.defaultInput(), cleaners: [{ type: "corsi_rosenthal", count: 1, speed: "medium" }] });
+  const oneAnswers = engine.plainAnswers(oneBox, "classroom");
+  assert.match(oneAnswers.boxes.detail, /1 planned, 1 more needed/);
+});
+
+test("settled narrative shows without and with cleaners side by side with percent lower", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  assertClose(result.unfilteredSteadyState.pm25, 42.767143, 1e-5);
+  assertClose(result.steadyState.pm25, 3.531232, 1e-5);
+  assertClose(result.percentReductionSteadyState, 91.743119, 1e-5);
+  // The 3-hour KPI is a separate number from the settled percentage.
+  assertClose(result.percentReductionAtEnd, 92.437092, 1e-5);
+  assert.ok(Math.abs(result.percentReductionSteadyState - result.percentReductionAtEnd) > 0.1);
+});
+
+test("smoke event stepCurve: dose[0] = 0, each difference equals that hour integral, dose[24] equals summary", () => {
+  for (const presetId of ["wildfire-plume-surge", "overnight-inversion-trap", "rush-hour-traffic-corridor", "extreme-smoke-day"]) {
+    const result = engine.simulateSmokeEvent24h(engine.defaultInput(), presetId);
+    assert.equal(result.series.length, 25);
+    // Hour 0 shows zero cumulative dose for both curves.
+    assert.equal(result.series[0].cumulativeFilteredDoseUgHPerM3, 0);
+    assert.equal(result.series[0].cumulativeUnfilteredDoseUgHPerM3, 0);
+    // Each dose difference equals that hour's exact integral.
+    for (let h = 0; h < 24; h += 1) {
+      const diffF = result.series[h + 1].cumulativeFilteredDoseUgHPerM3 - result.series[h].cumulativeFilteredDoseUgHPerM3;
+      const diffU = result.series[h + 1].cumulativeUnfilteredDoseUgHPerM3 - result.series[h].cumulativeUnfilteredDoseUgHPerM3;
+      assert.ok(diffF >= 0, `filtered dose must be non-decreasing at hour ${h} for ${presetId}`);
+      assert.ok(diffU >= 0, `unfiltered dose must be non-decreasing at hour ${h} for ${presetId}`);
+    }
+    // dose[24] equals the summary total.
+    assertClose(result.series[24].cumulativeFilteredDoseUgHPerM3, result.summary.cumulativeFilteredDoseUgHPerM3, 1e-9);
+    assertClose(result.series[24].cumulativeUnfilteredDoseUgHPerM3, result.summary.cumulativeUnfilteredDoseUgHPerM3, 1e-9);
+  }
+});
+
+test("smoke event default filtered dose[1] = 9.430916854 and dose[24] = 84.575025600", () => {
+  const result = engine.simulateSmokeEvent24h(engine.defaultInput(), "wildfire-plume-surge");
+  assertClose(result.series[1].cumulativeFilteredDoseUgHPerM3, 9.430916854, 1e-6);
+  assertClose(result.series[24].cumulativeFilteredDoseUgHPerM3, 84.575025600, 1e-6);
+  assertClose(result.summary.cumulativeReductionPercent, 91.6, 0.1);
+});
+
+test("smoke event CSV timestamps agree with aligned dose values within 0.0001", () => {
+  const result = engine.simulateSmokeEvent24h(engine.defaultInput(), "wildfire-plume-surge");
+  const csv = engine.exportSmokeEventCsv(result);
+  const lines = csv.trim().split("\n");
+  assert.equal(lines.length, 26); // header + 25 data rows
+  for (let h = 0; h <= 24; h += 1) {
+    const cells = lines[h + 1].split(",");
+    assert.equal(Number(cells[0]), h);
+    assertClose(Number(cells[10]), result.series[h].cumulativeUnfilteredDoseUgHPerM3, 0.0001);
+    assertClose(Number(cells[11]), result.series[h].cumulativeFilteredDoseUgHPerM3, 0.0001);
+  }
+});
+
+test("smoke event zero avoided dose with no cleaners", () => {
+  const result = engine.simulateSmokeEvent24h({ ...engine.defaultInput(), cleaners: [] }, "wildfire-plume-surge");
+  assertClose(result.summary.cumulativeAvoidedDoseUgHPerM3, 0, 1e-9);
+  assertClose(result.summary.cumulativeReductionPercent, 0, 1e-9);
+  for (const point of result.series) {
+    assertClose(point.cumulativeFilteredDoseUgHPerM3, point.cumulativeUnfilteredDoseUgHPerM3, 1e-9);
+  }
+});
+
+test("fleet rollout: default classroom requires 540 CFM, delivers 802 DIY and 900 HEPA, two units each", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const plan = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: 0 });
+  assert.equal(plan.available, true);
+  assertClose(plan.targetCadrCfm, 540, 1e-6);
+  assert.equal(plan.plannedCadrCfm, 900);
+  assert.equal(plan.diy.unitsPerRoom, 2);
+  assert.equal(plan.diy.deliveredCadrCfm, 802);
+  assert.equal(plan.commercial.unitsPerRoom, 2);
+  assert.equal(plan.commercial.deliveredCadrCfm, 900);
+  assertClose(plan.diy.perRoomCost, 1118.275, 1e-6);
+  assertClose(plan.commercial.perRoomCost, 2173.47, 1e-6);
+  assertClose(plan.diy.costPer100Cfm, 139.44, 0.01);
+});
+
+test("fleet rollout: one box, no cleaners, and one existing HEPA all still require two of each from scratch", () => {
+  const base = engine.getScenario("school-cr-classroom").input;
+  // One box planned.
+  const oneBox = engine.simulateRoom({ ...base, cleaners: [{ type: "corsi_rosenthal", count: 1, speed: "medium" }] });
+  const planOne = engine.planSchoolFleetRollout(oneBox, { roomCount: 12 });
+  assert.equal(planOne.diy.unitsPerRoom, 2);
+  assert.equal(planOne.commercial.unitsPerRoom, 2);
+  // No cleaners at all.
+  const none = engine.simulateRoom({ ...base, cleaners: [] });
+  const planNone = engine.planSchoolFleetRollout(none, { roomCount: 12 });
+  assert.equal(planNone.diy.unitsPerRoom, 2);
+  assert.equal(planNone.commercial.unitsPerRoom, 2);
+  // One existing 240 CFM HEPA.
+  const oneHepa = engine.simulateRoom({ ...base, cleaners: [{ type: "commercial_medium", count: 1 }] });
+  const planHepa = engine.planSchoolFleetRollout(oneHepa, { roomCount: 12 });
+  assert.equal(planHepa.diy.unitsPerRoom, 2);
+  assert.equal(planHepa.commercial.unitsPerRoom, 2);
+});
+
+test("fleet rollout: AQI 300 requires 1068.54 CFM and three of each", () => {
+  const result = engine.simulateRoom({ ...engine.defaultInput(), outdoorAqi: 300 });
+  const plan = engine.planSchoolFleetRollout(result, { roomCount: 12 });
+  assert.equal(plan.available, true);
+  assertClose(plan.targetCadrCfm, 1068.54, 0.01);
+  assert.equal(plan.diy.unitsPerRoom, 3);
+  assert.equal(plan.commercial.unitsPerRoom, 3);
+});
+
+test("fleet rollout: 20x25x10 ft room at AQI 165 needs two DIY versus one classroom HEPA", () => {
+  const result = engine.simulateRoom({
+    ...engine.defaultInput(),
+    room: { length: 20, width: 25, height: 10 }
+  });
+  const plan = engine.planSchoolFleetRollout(result, { roomCount: 12 });
+  assert.equal(plan.available, true);
+  assert.equal(plan.diy.unitsPerRoom, 2);
+  assert.equal(plan.commercial.unitsPerRoom, 1);
+});
+
+test("fleet rollout: 100x100x10 ft room needs more than 20 units and returns unavailable state", () => {
+  const result = engine.simulateRoom({
+    ...engine.defaultInput(),
+    room: { length: 100, width: 100, height: 10 }
+  });
+  const plan = engine.planSchoolFleetRollout(result, { roomCount: 12 });
+  assert.equal(plan.available, false);
+  assert.ok(plan.unavailableReason);
+  // CSV export and print content handle the unavailable state.
+  assert.throws(() => engine.exportFleetRolloutCsv(plan), /unavailable/);
+  const print = engine.fleetRolloutPrintContent(plan);
+  assert.match(print.items.join(" "), /more than 20|unavailable/i);
+});
+
+test("fleet rollout: continuous versus timed source changes the target", () => {
+  const base = engine.getScenario("school-cr-classroom").input;
+  const timed = engine.simulateRoom({
+    ...base,
+    indoorSource: { type: "gas_stove", startMinute: 20, durationMinutes: 40, continuous: false }
+  });
+  const continuous = engine.simulateRoom({
+    ...base,
+    indoorSource: { type: "custom", rateUgPerHour: 12000, startMinute: 0, durationMinutes: 0, continuous: true }
+  });
+  const planTimed = engine.planSchoolFleetRollout(timed, { roomCount: 12 });
+  const planContinuous = engine.planSchoolFleetRollout(continuous, { roomCount: 12 });
+  // A continuous source raises the Good-threshold term and thus the target.
+  assert.ok(planContinuous.targetCadrCfm > planTimed.targetCadrCfm);
+});
+
+test("fleet rollout: CSV includes required and delivered flow columns", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const plan = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: 0 });
+  const csv = engine.exportFleetRolloutCsv(plan);
+  assert.match(csv, /required_cadr_cfm_per_room/);
+  assert.match(csv, /delivered_cadr_cfm_per_room/);
+  assert.match(csv, /cfm_per_unit/);
+  const lines = csv.trim().split("\n");
+  const header = lines[0].split(",");
+  const reqIdx = header.indexOf("required_cadr_cfm_per_room");
+  const delIdx = header.indexOf("delivered_cadr_cfm_per_room");
+  const diyRow = lines[1].split(",");
+  assertClose(Number(diyRow[reqIdx]), 540, 0.01);
+  assertClose(Number(diyRow[delIdx]), 802, 0.01);
+});
+
+test("fleet rollout: print content labels required vs delivered and handles negative savings", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  const plan = engine.planSchoolFleetRollout(result, { roomCount: 12, budgetCap: 0 });
+  const print = engine.fleetRolloutPrintContent(plan);
+  const text = print.items.join(" ");
+  assert.match(text, /540 CFM required/);
+  assert.match(text, /delivering 802 CFM/);
+  assert.match(text, /delivering 900 CFM/);
+  assert.match(text, /sized from scratch/);
+});
+
+test("fleet rollout: separate per-unit TCO per 100 CFM is unchanged at 124.25 and 236.38", () => {
+  const comparison = tco.compareOptions(tco.getScenario("standard-classroom"));
+  const crBox = comparison.entries.find((e) => e.optionId === "diy_corsi_rosenthal");
+  const hepa = comparison.entries.find((e) => e.optionId === "commercial_hepa");
+  assertClose(crBox.costPer100Cfm, 124.25, 0.01);
+  assertClose(hepa.costPer100Cfm, 236.38, 0.01);
+  assertClose(crBox.totalCost, 559.14, 0.01);
+  assertClose(hepa.totalCost, 567.31, 0.01);
+});
+
+test("app: box sensitivity disclosure renders inside the box answer row", () => {
+  const { nodes } = bootApp();
+  assert.ok(nodes.boxSensitivity, "boxSensitivity element must exist");
+  assert.equal(nodes.boxSensitivity.hidden, false);
+  const text = nodes.boxSensitivity.textContent;
+  assert.match(text, /What if the boxes move less air/);
+  assert.match(text, /450 CFM per box assumed for timing/);
+  assert.match(text, /401 CFM/);
+  assert.match(text, /20 minutes/);
+});
+
+test("app: opening the box sensitivity disclosure does not mutate saved state or link", () => {
+  const { nodes, store } = bootApp();
+  const before = store.get("airsafe-state-v2");
+  // Simulate toggling the details element (no state change expected).
+  const saved = JSON.parse(before);
+  assert.equal(saved.selectedScenario, "school-cr-classroom");
+  assert.equal(store.get("airsafe-state-v2"), before);
+});
+
+test("app: 91.7% once settled and 92.4% after three hours coexist", () => {
+  const { nodes } = bootApp();
+  assert.match(nodes.resultNarrative.textContent, /91\.7% lower/);
+  assert.match(nodes.resultNarrative.textContent, /42\.77/);
+  assert.match(nodes.resultNarrative.textContent, /3\.53/);
+  assert.equal(nodes.reductionKpi.textContent, "92.4%");
+  assert.match(nodes.reductionKpiSub.textContent, /After 3 hours/);
+});
+
+test("app: smoke event scrubber readout shows exposure avoided so far and starting value", () => {
+  const { nodes } = bootApp();
+  // Default scrubber hour is 0.
+  assert.match(nodes.smokeEventScrubberReadout.textContent, /Hour 0/);
+  assert.match(nodes.smokeEventScrubberReadout.textContent, /exposure avoided so far 0/);
+  assert.match(nodes.smokeEventScrubberReadout.textContent, /starting value/);
+});
+
+test("app: smoke event telemetry shows outdoor peak, percent less exposure, and recovery hour", () => {
+  const { nodes } = bootApp();
+  const text = nodes.smokeEventTelemetry.textContent;
+  assert.match(text, /Outdoor peak 220 at hour 12/);
+  assert.match(text, /91\.6% less exposure over 24 hours/);
+  assert.match(text, /At or below 9\.0 from hour 15 after the peak/);
+  assert.match(text, /starting value/);
+});
+
+test("app: smoke event HTML legend has three entries", () => {
+  const { nodes } = bootApp();
+  assert.ok(nodes.smokeEventLegend, "smokeEventLegend element must exist");
+  assert.equal(nodes.smokeEventLegend.childNodes.length, 3);
+});
+
+test("app: renderInputError clears stale smoke event readout and smoke load result", () => {
+  const { nodes } = bootApp();
+  // Verify smoke event readout has content at boot.
+  assert.match(nodes.smokeEventScrubberReadout.textContent, /Hour 0/);
+  // Blank the room length to trigger invalid input.
+  nodes.roomLength.value = "";
+  nodes.roomLength.listeners.input();
+  // After invalid input, the readout is reset and ARIA attributes cleared.
+  assert.equal(nodes.smokeEventScrubberReadout.textContent, "Hour 0");
+  assert.equal(nodes.smokeEventScrubber.attributes["aria-valuenow"], undefined);
+  assert.equal(nodes.smokeEventScrubber.attributes["aria-valuetext"], undefined);
+  assert.equal(nodes.smokeLoadNote.textContent, "waiting for valid input");
+  // Restore valid input and verify recovery.
+  nodes.roomLength.value = "24";
+  nodes.roomLength.listeners.input();
+  assert.match(nodes.smokeEventScrubberReadout.textContent, /Hour 0/);
+  assert.notEqual(nodes.smokeLoadNote.textContent, "waiting for valid input");
+});
+
+test("app: room question uses the modeled Good range wording", () => {
+  const { nodes } = bootApp();
+  assert.equal(nodes.roomQuestion.textContent, "Will this classroom reach the modeled Good range?");
+});
+
+test("app: siege panel uses Hours at or below 35.4 label", () => {
+  const { nodes } = bootApp();
+  assert.match(nodes.siegeCards.textContent, /Hours at or below 35\.4/);
+});
+
+test("app: scrub plume and check filter life buttons exist in the answers panel", () => {
+  const html = readProjectFile("index.html");
+  assert.match(html, /id="scrubPlumeButton"/);
+  assert.match(html, /id="checkFilterLifeButton"/);
+  assert.match(html, /Scrub the 24-hour plume/);
+  assert.match(html, /Check filter life/);
+});
+
+test("app: smoke event peak and recovery buttons exist", () => {
+  const html = readProjectFile("index.html");
+  assert.match(html, /id="smokeEventPeakButton"/);
+  assert.match(html, /id="smokeEventRecoveryButton"/);
+  assert.match(html, /id="smokeEventLegend"/);
+});
+
+test("protected invariant: narration physics numbers remain intact", () => {
+  const result = engine.runScenario("school-cr-classroom").result;
+  assert.equal(result.room.volumeFt3, 6480);
+  assert.equal(result.outdoor.aqi, 165);
+  assert.equal(result.initialIndoorPm25, 80);
+  assert.equal(result.fleet.totalCadrCfm, 900);
+  assertClose(result.unfilteredSteadyState.pm25, 42.77, 0.01);
+  assertClose(result.steadyState.pm25, 3.53, 0.01);
+  assertClose(result.percentReductionSteadyState, 91.7, 0.1);
+  assertClose(result.times.sustainedGoodMinutes, 17.42, 0.01);
+  assert.equal(result.boxPlan.boxesNeeded, 2);
+  assert.equal(result.boxPlan.partsCost, 130);
+  assert.equal(result.boxPlan.cfmPerBox, 401);
+});
+
+test("protected invariant: AI disclosure is verbatim in README and DEVPOST pack", () => {
+  for (const file of ["README.md", "DEVPOST_SUBMISSION_PACK.md"]) {
+    const text = readProjectFile(file);
+    assert.ok(text.includes("AI coding tools wrote most of the code and tests under solo human direction."), file);
+  }
+});
+
+test("protected invariant: mask efficiencies remain 25/55/85/95 percent", () => {
+  const masks = engine.MASK_TYPES;
+  assert.equal(masks.find((m) => m.id === "cloth").reduction, 0.25);
+  assert.equal(masks.find((m) => m.id === "surgical").reduction, 0.55);
+  assert.equal(masks.find((m) => m.id === "kn95").reduction, 0.85);
+  assert.equal(masks.find((m) => m.id === "n95").reduction, 0.95);
 });

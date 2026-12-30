@@ -70,6 +70,7 @@
     roomAnswerDetail: document.getElementById("roomAnswerDetail"),
     boxAnswer: document.getElementById("boxAnswer"),
     boxAnswerDetail: document.getElementById("boxAnswerDetail"),
+    boxSensitivity: document.getElementById("boxSensitivity"),
     recessAnswerRow: document.getElementById("recessAnswerRow"),
     recessAnswer: document.getElementById("recessAnswer"),
     recessAnswerDetail: document.getElementById("recessAnswerDetail"),
@@ -108,6 +109,11 @@
     smokeEventScrubber: document.getElementById("smokeEventScrubber"),
     smokeEventScrubberReadout: document.getElementById("smokeEventScrubberReadout"),
     smokeEventTelemetry: document.getElementById("smokeEventTelemetry"),
+    smokeEventPeakButton: document.getElementById("smokeEventPeakButton"),
+    smokeEventRecoveryButton: document.getElementById("smokeEventRecoveryButton"),
+    smokeEventLegend: document.getElementById("smokeEventLegend"),
+    scrubPlumeButton: document.getElementById("scrubPlumeButton"),
+    checkFilterLifeButton: document.getElementById("checkFilterLifeButton"),
     downloadSmokeEventCsvButton: document.getElementById("downloadSmokeEventCsvButton"),
     tcoScenarios: document.getElementById("tcoScenarios"),
     tcoSummaryGrid: document.getElementById("tcoSummaryGrid"),
@@ -856,17 +862,23 @@
   function resultStatusNarrative(result) {
     const source = result.input.indoorSource;
     const timedSource = source.rateUgPerHour > 0 && !source.continuous && source.durationMinutes > 0;
-    const settled = `${timedSource ? "Once the indoor source stops, the" : "The"} air settles near ${formatPm(result.steadyState.pm25)}, which is ${result.steadyState.category}.`;
+    const unfilteredSteady = result.unfilteredSteadyState.pm25;
+    const filteredSteady = result.steadyState.pm25;
+    const settledReduction = unfilteredSteady > 0
+      ? ((unfilteredSteady - filteredSteady) / unfilteredSteady) * 100
+      : 0;
+    const settled = `Once settled, PM2.5 without cleaners ${formatNumber(unfilteredSteady, 2)} | with cleaners ${formatNumber(filteredSteady, 2)} ug/m3 | ${formatNumber(settledReduction, 1)}% lower.`;
     const peak = result.peak.minute === 0
       ? `It is worst at the start, at ${formatPm(result.peak.pm25)}.`
       : `It peaks at ${formatPm(result.peak.pm25)} at minute ${formatNumber(result.peak.minute, 0)}.`;
-    return `${settled} ${peak}`;
+    const sourceNote = timedSource ? "Once the indoor source stops, the room returns toward these settled values." : "";
+    return `${settled} ${peak} ${sourceNote}`.trim();
   }
 
   function renderAnswers(result) {
     const answers = engine.plainAnswers(result, place);
     const activity = answers.place === "classroom" ? "recess" : "play";
-    elements.roomQuestion.textContent = `Is this ${answers.place} OK?`;
+    elements.roomQuestion.textContent = `Will this ${answers.place} reach the modeled Good range?`;
     elements.recessQuestion.textContent = `Is outdoor ${activity} OK?`;
     elements.roomAnswer.textContent = answers.room.answer;
     elements.roomAnswerDetail.textContent = answers.room.detail;
@@ -876,6 +888,54 @@
     elements.recessAnswer.textContent = answers.recess.answer;
     elements.recessAnswerDetail.textContent = answers.recess.detail;
     elements.recessAnswerRow.dataset.level = answers.recess.level;
+    renderBoxSensitivity(result);
+  }
+
+  // Renders the "What if the boxes move less air?" disclosure inside the box
+  // answer row. The key result stays visible when the disclosure is closed.
+  // Opening or closing it never mutates input, saved state, or the share link.
+  function renderBoxSensitivity(result) {
+    const host = elements.boxSensitivity;
+    if (!host) {
+      return;
+    }
+    clearNode(host);
+    let sensitivity = null;
+    try {
+      sensitivity = engine.boxSensitivity(result);
+    } catch (error) {
+      sensitivity = null;
+    }
+    if (!sensitivity) {
+      host.hidden = true;
+      return;
+    }
+    host.hidden = false;
+    const active = sensitivity.rows.find((row) => row.id === "active");
+    const epa = sensitivity.rows.find((row) => row.id === "epa-measured");
+    const summary = makeElement("details", "box-sensitivity");
+    const summaryEl = document.createElement("summary");
+    summaryEl.textContent = `What if the boxes move less air? ${formatNumber(active.totalCadrCfm / sensitivity.plannedBoxes, 0)} CFM per box assumed for timing. At ${formatNumber(epa.cfmPerBox, 0)} CFM, allow about ${epa.sustainedGoodText}.`;
+    summary.appendChild(summaryEl);
+    const table = makeElement("div", "box-sensitivity-rows");
+    for (const row of sensitivity.rows) {
+      const line = makeElement("div", "box-sensitivity-row");
+      const rateLabel = row.cfmPerBox === null
+        ? `${formatNumber(row.totalCadrCfm / sensitivity.plannedBoxes, 0)} CFM per box (active)`
+        : `${formatNumber(row.cfmPerBox, 0)} CFM per box`;
+      line.appendChild(makeElement("strong", null, `${row.label}: ${rateLabel}`));
+      line.appendChild(makeElement("span", null,
+        `Total ${formatNumber(row.totalCadrCfm, 0)} CFM, ${formatNumber(row.equivalentAirChangesPerHour, 2)} air changes per hour, settled PM2.5 ${formatNumber(row.steadyStatePm25, 2)} ug/m3, ` +
+        `at or below 9.0: ${row.sustainedGoodText}. ` +
+        `Flow target ${row.meetsFlowTarget ? "passes" : "fails"}, Good target ${row.meetsGoodTarget ? "passes" : "fails"}.`
+      ));
+      table.appendChild(line);
+    }
+    summary.appendChild(table);
+    summary.appendChild(makeElement("p", "box-sensitivity-note",
+      "The 165 CFM row is a different build from the UC Davis case study, not a confidence bound on the EPA-measured 401 CFM result."
+    ));
+    host.appendChild(summary);
   }
 
   function appendPrintSection(title, items) {
@@ -923,7 +983,7 @@
     }
     // v8: append the multi-room fleet rollout and budget summary.
     try {
-      if (currentFleetPlan) {
+      if (currentFleetPlan && currentFleetPlan.available !== false) {
         const fleetContent = engine.fleetRolloutPrintContent(currentFleetPlan);
         appendPrintSection(fleetContent.title, fleetContent.items);
       }
@@ -1005,7 +1065,7 @@
     elements.penetrationNote.textContent = `${formatNumber(result.infiltration.penetrationFactor * 100, 0)}%.`;
     elements.depositionNote.textContent = `${formatNumber(result.infiltration.depositionRatePerHour, 2)} per hour.`;
     elements.reductionKpi.textContent = `${formatNumber(result.percentReductionAtEnd, 1)}%`;
-    elements.reductionKpiSub.textContent = `model estimate after ${windowText}`;
+    elements.reductionKpiSub.textContent = `After ${windowText} vs no purifier`;
     elements.healthGuidanceText.textContent = `${result.outdoor.category} outdoor guidance: ${result.outdoor.healthGuidance} Sensitive-group note: ${result.outdoor.sensitiveGuidance}`;
     renderPrintBrief(result);
   }
@@ -1264,12 +1324,27 @@
 
   function renderFleetSummary(plan) {
     clearNode(elements.fleetSummaryGrid);
+    if (plan.available === false) {
+      const node = makeElement("article", "fleet-summary-card fleet-card-unavailable");
+      node.appendChild(makeElement("h3", null, "Fleet comparison unavailable"));
+      node.appendChild(makeElement("span", null, plan.unavailableReason));
+      node.appendChild(makeElement("span", null, "The main room forecast above is unaffected."));
+      elements.fleetSummaryGrid.appendChild(node);
+      return;
+    }
+    const savingsTitle = plan.savings.fleetFiveYear > 0
+      ? "DIY savings over 5 years"
+      : (plan.savings.fleetFiveYear < 0 ? "DIY costs more over 5 years" : "Same cost for both fleets");
+    const savingsBig = plan.savings.fleetFiveYear >= 0
+      ? formatMoney(plan.savings.fleetFiveYear)
+      : formatMoney(-plan.savings.fleetFiveYear);
     const cards = [
       {
         title: plan.diy.label,
         big: formatMoney(plan.diy.fleetTotalCost),
         lines: [
-          `${plan.diy.unitsPerRoom} ${plan.diy.unitLabel} per room, ${plan.diy.totalUnits} total across ${plan.roomCount} ${plan.roomCount === 1 ? "room" : "rooms"}.`,
+          `${plan.diy.unitsPerRoom} ${plan.diy.unitLabel} per room at ${formatNumber(plan.diy.cfmPerUnit, 0)} CFM each, delivering ${formatNumber(plan.diy.deliveredCadrCfm, 0)} CFM against a ${formatNumber(plan.targetCadrCfm, 0)} CFM requirement.`,
+          `${plan.diy.totalUnits} total across ${plan.roomCount} ${plan.roomCount === 1 ? "room" : "rooms"}.`,
           `Upfront ${formatMoney(plan.diy.fleetUpfront)}, filters ${formatMoney(plan.diy.perRoomFilterCost * plan.roomCount)}, electricity ${formatMoney(plan.diy.perRoomElectricityCost * plan.roomCount)} over 5 years.`,
           `${formatMoney(plan.diy.perRoomCost)} per room over 5 years.`
         ],
@@ -1279,19 +1354,20 @@
         title: plan.commercial.label,
         big: formatMoney(plan.commercial.fleetTotalCost),
         lines: [
-          `${plan.commercial.unitsPerRoom} ${plan.commercial.unitLabel} per room, ${plan.commercial.totalUnits} total across ${plan.roomCount} ${plan.roomCount === 1 ? "room" : "rooms"}.`,
+          `${plan.commercial.unitsPerRoom} ${plan.commercial.unitLabel} per room at ${formatNumber(plan.commercial.cfmPerUnit, 0)} CFM each, delivering ${formatNumber(plan.commercial.deliveredCadrCfm, 0)} CFM against a ${formatNumber(plan.targetCadrCfm, 0)} CFM requirement.`,
+          `${plan.commercial.totalUnits} total across ${plan.roomCount} ${plan.roomCount === 1 ? "room" : "rooms"}.`,
           `Upfront ${formatMoney(plan.commercial.fleetUpfront)}, filters ${formatMoney(plan.commercial.perRoomFilterCost * plan.roomCount)}, electricity ${formatMoney(plan.commercial.perRoomElectricityCost * plan.roomCount)} over 5 years.`,
           `${formatMoney(plan.commercial.perRoomCost)} per room over 5 years.`
         ],
         className: "fleet-card-commercial"
       },
       {
-        title: "DIY savings over 5 years",
-        big: formatMoney(plan.savings.fleetFiveYear),
+        title: savingsTitle,
+        big: savingsBig,
         lines: [
-          `${formatMoney(plan.savings.perRoomFiveYear)} saved per room.`,
-          `Upfront savings ${formatMoney(plan.savings.fleetUpfront)} across the fleet.`,
-          `Per 100 CFM the DIY fleet saves ${formatMoney(plan.savings.per100Cfm)}.`
+          `${formatMoney(Math.abs(plan.savings.perRoomFiveYear))} per room.`,
+          `Upfront difference ${formatMoney(Math.abs(plan.savings.fleetUpfront))} across the fleet.`,
+          `Per 100 CFM the difference is ${formatMoney(Math.abs(plan.savings.per100Cfm))}.`
         ],
         className: "fleet-card-savings"
       }
@@ -1312,6 +1388,10 @@
   // ever hardcoded white on a colored bar.
   function renderFleetChart(plan) {
     clearNode(elements.fleetChart);
+    if (plan.available === false) {
+      elements.fleetChart.appendChild(errorNote("Fleet comparison unavailable", plan.unavailableReason));
+      return;
+    }
     const svg = svgElement("svg", {
       role: "img",
       "aria-labelledby": "fleetChartTitle fleetChartDesc",
@@ -1376,6 +1456,9 @@
 
   function renderFleetBudgetNote(plan) {
     clearNode(elements.fleetBudgetNote);
+    if (plan.available === false) {
+      return;
+    }
     if (plan.budgetCap <= 0) {
       elements.fleetBudgetNote.appendChild(makeElement("p", "control-note", "Set a budget cap above to see how many rooms each fleet option covers."));
       return;
@@ -1400,7 +1483,14 @@
     if (!plan) {
       return;
     }
-    elements.fleetRolloutNote.textContent = `${plan.roomCount} ${plan.roomCount === 1 ? "room" : "rooms"}, ${formatNumber(plan.targetCadrCfm, 0)} CFM per room`;
+    if (plan.available === false) {
+      elements.fleetRolloutNote.textContent = "comparison unavailable for this room";
+      renderFleetSummary(plan);
+      renderFleetChart(plan);
+      renderFleetBudgetNote(plan);
+      return;
+    }
+    elements.fleetRolloutNote.textContent = `${plan.roomCount} ${plan.roomCount === 1 ? "room" : "rooms"}, ${formatNumber(plan.targetCadrCfm, 0)} CFM required per room, sized from scratch`;
     renderFleetSummary(plan);
     renderFleetChart(plan);
     renderFleetBudgetNote(plan);
@@ -1514,15 +1604,42 @@
       svg.appendChild(svgElement("circle", { cx, cy: yScale(scrubberPoint.indoorUnfilteredPm25), r: 5, "class": "smoke-dot-unfiltered" }));
       svg.appendChild(svgElement("circle", { cx, cy: yScale(scrubberPoint.indoorFilteredPm25), r: 5, "class": "smoke-dot-filtered" }));
     }
+  }
 
-    // Legend.
-    const legendY = height - 2;
-    svg.appendChild(svgElement("line", { x1: margin.left, x2: margin.left + 18, y1: legendY - 4, y2: legendY - 4, "class": "smoke-path-outdoor" }));
-    svg.appendChild(svgElement("text", { x: margin.left + 24, y: legendY, "class": "axis-text" }, "Outdoor"));
-    svg.appendChild(svgElement("line", { x1: margin.left + 110, x2: margin.left + 128, y1: legendY - 4, y2: legendY - 4, "class": "smoke-path-unfiltered" }));
-    svg.appendChild(svgElement("text", { x: margin.left + 134, y: legendY, "class": "axis-text" }, "Indoor, no cleaner"));
-    svg.appendChild(svgElement("line", { x1: margin.left + 280, x2: margin.left + 298, y1: legendY - 4, y2: legendY - 4, "class": "smoke-path-filtered" }));
-    svg.appendChild(svgElement("text", { x: margin.left + 304, y: legendY, "class": "axis-text" }, "Indoor, filtered"));
+  // HTML legend below the smoke event chart. Wraps on narrow screens instead of
+  // clipping outside the SVG. Stroke patterns match the chart curves via CSS.
+  function renderSmokeEventLegend() {
+    const host = elements.smokeEventLegend;
+    if (!host) {
+      return;
+    }
+    clearNode(host);
+    const entries = [
+      { className: "smoke-path-outdoor", label: "Outdoor" },
+      { className: "smoke-path-unfiltered", label: "Indoor, no cleaner" },
+      { className: "smoke-path-filtered", label: "Indoor, filtered" }
+    ];
+    for (const entry of entries) {
+      const item = makeElement("span", "smoke-event-legend-item");
+      const swatch = svgElement("svg", { "class": "smoke-event-legend-swatch", viewBox: "0 0 34 10", width: 34, height: 10, "aria-hidden": "true" });
+      swatch.appendChild(svgElement("line", { x1: 1, x2: 33, y1: 5, y2: 5, "class": entry.className }));
+      item.appendChild(swatch);
+      item.appendChild(makeElement("span", null, entry.label));
+      host.appendChild(item);
+    }
+  }
+
+  // Single shared setter for the smoke event hour, used by the range input, the
+  // keyboard handler, and the peak and recovery buttons.
+  function setSmokeEventHour(hour) {
+    const max = currentSmokeEvent ? currentSmokeEvent.series.length - 1 : 24;
+    const next = Math.max(0, Math.min(max, Number.isFinite(hour) ? Math.round(hour) : 0));
+    smokeEventScrubberHour = next;
+    elements.smokeEventScrubber.value = String(next);
+    if (currentSmokeEvent) {
+      renderSmokeEventChart(currentSmokeEvent);
+      renderSmokeEventScrubberReadout(currentSmokeEvent);
+    }
   }
 
   function renderSmokeEventScrubberReadout(result) {
@@ -1536,12 +1653,17 @@
       elements.smokeEventScrubberReadout.textContent = `Hour ${hour}`;
       return;
     }
+    const avoidedSoFar = point.cumulativeUnfilteredDoseUgHPerM3 - point.cumulativeFilteredDoseUgHPerM3;
     const parts = [
       `Hour ${point.hour}`,
       `outdoor ${formatPm(point.outdoorPm25)} (AQI ${point.outdoorAqi}${engine.aqiScaleNote(point.outdoorAqi)})`,
       `indoor no cleaner ${formatPm(point.indoorUnfilteredPm25)}`,
-      `indoor filtered ${formatPm(point.indoorFilteredPm25)}`
+      `indoor filtered ${formatPm(point.indoorFilteredPm25)}`,
+      `exposure avoided so far ${formatNumber(Math.max(0, avoidedSoFar), 1)} ug*h/m3`
     ];
+    if (point.hour === 0 && result.summary.peakIndoorFilteredHour === 0) {
+      parts.push(`${formatNumber(point.indoorFilteredPm25, 1)} at hour 0 (starting value)`);
+    }
     elements.smokeEventScrubberReadout.textContent = parts.join(", ");
     elements.smokeEventScrubber.setAttribute("aria-valuenow", String(point.hour));
     elements.smokeEventScrubber.setAttribute("aria-valuetext", parts.join(", "));
@@ -1553,11 +1675,22 @@
       return;
     }
     const s = result.summary;
+    const goodAfterPeak = s.timeToGoodFilteredHour === null
+      ? "Stays above 9.0 through hour 24"
+      : `At or below 9.0 from hour ${s.timeToGoodFilteredHour} after the peak`;
+    const goodNote = s.timeToGoodFilteredHour === null
+      ? "The filtered room never returns to the Good range within the 24 hours."
+      : `First whole-hour sample from the outdoor peak onward that holds at or below 9.0 through hour 24.`;
+    const startingNote = s.peakIndoorFilteredHour === 0
+      ? `Indoor peak ${formatNumber(s.peakIndoorFilteredPm25, 1)} at hour 0 (starting value).`
+      : `Indoor peak ${formatNumber(s.peakIndoorFilteredPm25, 1)} at hour ${s.peakIndoorFilteredHour}.`;
     const cards = [
       {
         title: "Peak Indoor PM2.5 Avoided",
         big: formatPm(s.peakAvoidedPm25),
         lines: [
+          `Outdoor peak ${formatNumber(s.peakOutdoorPm25, 0)} at hour ${s.peakOutdoorHour}.`,
+          startingNote,
           `Without filtration: ${formatPm(s.peakIndoorUnfilteredPm25)} (${s.peakIndoorUnfilteredCategory}).`,
           `With filtration: ${formatPm(s.peakIndoorFilteredPm25)} (${s.peakIndoorFilteredCategory}).`,
           s.peakAvoidedCategoryDrop ? `EPA category drop: ${s.peakAvoidedCategoryDrop}.` : "Same EPA category at peak."
@@ -1569,16 +1702,18 @@
         lines: [
           `Without filtration: ${formatNumber(s.cumulativeUnfilteredDoseUgHPerM3, 1)} µg·h/m³.`,
           `With filtration: ${formatNumber(s.cumulativeFilteredDoseUgHPerM3, 1)} µg·h/m³.`,
-          `Reduction: ${formatNumber(s.cumulativeReductionPercent, 1)}%.`
+          `${formatNumber(s.cumulativeReductionPercent, 1)}% less exposure over 24 hours.`
         ]
       },
       {
         title: "Time Below 9.0 µg/m³ Good After Plume",
         big: s.staysAboveGoodFiltered ? "Stays above 9.0" : `Hour ${s.timeToGoodFilteredHour}`,
         lines: [
+          goodAfterPeak,
+          goodNote,
           s.staysAboveGoodUnfiltered ? "No cleaner: stays above 9.0 through hour 24." : `No cleaner: returns below 9.0 at hour ${s.timeToGoodUnfilteredHour}.`,
-          s.staysAboveGoodFiltered ? "Filtered: stays above 9.0 through hour 24." : `Filtered: returns below 9.0 at hour ${s.timeToGoodFilteredHour}.`,
-          s.anyOutdoorBeyondEpaScale ? "Outdoor AQI exceeds the EPA 0-500 scale at some hours." : "Outdoor AQI stays within the EPA 0-500 scale."
+          s.anyOutdoorBeyondEpaScale ? "Outdoor AQI exceeds the EPA 0-500 scale at some hours." : "Outdoor AQI stays within the EPA 0-500 scale.",
+          "Separate outdoor preset with continuous filtration and no indoor source."
         ]
       }
     ];
@@ -1597,14 +1732,25 @@
     if (!currentSmokeEvent) {
       clearNode(elements.smokeEventChart);
       clearNode(elements.smokeEventTelemetry);
+      if (elements.smokeEventLegend) {
+        clearNode(elements.smokeEventLegend);
+      }
       elements.smokeEventNote.textContent = "waiting for valid input";
       elements.smokeEventChart.appendChild(errorNote("Smoke event simulator paused", "Fix the planner inputs to run the 24-hour timeline."));
       return;
     }
     elements.smokeEventNote.textContent = currentSmokeEvent.preset.label;
     renderSmokeEventChart(currentSmokeEvent);
+    renderSmokeEventLegend();
     renderSmokeEventScrubberReadout(currentSmokeEvent);
     renderSmokeEventTelemetry(currentSmokeEvent);
+    // Peak and recovery buttons.
+    if (elements.smokeEventPeakButton) {
+      elements.smokeEventPeakButton.disabled = false;
+    }
+    if (elements.smokeEventRecoveryButton) {
+      elements.smokeEventRecoveryButton.disabled = currentSmokeEvent.summary.timeToGoodFilteredHour === null;
+    }
   }
 
   function updateSmokeEvent() {
@@ -2126,7 +2272,7 @@
         }).join(" ")
       },
       {
-        title: "Safe indoor hours",
+        title: "Hours at or below 35.4 ug/m3",
         values: describe((item) => `${formatNumber(item.safeHours, 1)} h`),
         detail: `Out of ${plan.hours} hours. Without a purifier, ${formatNumber(plan.noPurifier.safeHours, 1)} h.`
       },
@@ -2335,7 +2481,7 @@
     table.appendChild(head);
     const perHour = (value) => (value === null ? "n/a" : formatMoney(value));
     const rows = [
-      ["Safe hours", (item) => `${formatNumber(item.strategy.safeHours, 1)} of ${plan.hours}`],
+      ["Hours at or below 35.4", (item) => `${formatNumber(item.strategy.safeHours, 1)} of ${plan.hours}`],
       ["PM2.5 dose avoided", (item) => (item.entry ? `${formatNumber(item.strategy.doseAvoidedPercent, 1)}%` : "Baseline")],
       ["Filter swaps", (item) => (item.entry ? (item.key === "never" ? "Never" : siegeSwapText(item.strategy)) : "n/a")],
       ["Filter cost", (item) => (item.entry ? formatMoney(item.strategy.filterCost) : "n/a")],
@@ -2472,6 +2618,7 @@
     currentComparison = null;
     currentFleetPlan = null;
     currentSmokeEvent = null;
+    currentSmokeLoadResult = null;
     elements.resultNarrative.textContent = "The forecast is paused until every planner input is valid.";
     elements.steadyAqi.textContent = "-";
     elements.steadyCategory.textContent = "Check inputs";
@@ -2498,6 +2645,10 @@
     for (const detail of [elements.roomAnswerDetail, elements.boxAnswerDetail, elements.recessAnswerDetail]) {
       detail.textContent = "";
     }
+    if (elements.boxSensitivity) {
+      clearNode(elements.boxSensitivity);
+      elements.boxSensitivity.hidden = true;
+    }
     delete elements.roomAnswerRow.dataset.level;
     delete elements.recessAnswerRow.dataset.level;
     elements.healthGuidanceText.textContent = "Health guidance is paused until the planner inputs are valid.";
@@ -2519,7 +2670,22 @@
     clearNode(elements.smokeEventChart);
     elements.smokeEventChart.appendChild(errorNote("Smoke event simulator paused", message));
     clearNode(elements.smokeEventTelemetry);
+    if (elements.smokeEventLegend) {
+      clearNode(elements.smokeEventLegend);
+    }
+    // Clear the stale hour readout and ARIA value text so an old schedule never
+    // lingers after the input that produced it becomes invalid.
+    smokeEventScrubberHour = 0;
+    elements.smokeEventScrubber.value = "0";
+    elements.smokeEventScrubber.removeAttribute("aria-valuenow");
+    elements.smokeEventScrubber.removeAttribute("aria-valuetext");
+    elements.smokeEventScrubberReadout.textContent = "Hour 0";
     elements.smokeEventNote.textContent = "waiting for valid input";
+    // Clear the smoke-load panel so a stale replacement schedule never lingers.
+    clearNode(elements.smokeLoadSummaryGrid);
+    clearNode(elements.smokeLoadChart);
+    clearNode(elements.smokeLoadReplacements);
+    elements.smokeLoadNote.textContent = "waiting for valid input";
     currentSiegePlan = null;
     renderSiege();
     currentTcoComparison = null;
@@ -2538,7 +2704,7 @@
     }
     renderDecayChart(currentResult);
     renderCostChart(currentComparison, state.input);
-    if (currentFleetPlan) {
+    if (currentFleetPlan && currentFleetPlan.available !== false) {
       renderFleetChart(currentFleetPlan);
     }
     if (currentSmokeEvent) {
@@ -2641,7 +2807,10 @@
       setMessage("Cost CSV downloaded.", "success");
     });
     elements.downloadFleetCsvButton.addEventListener("click", () => {
-      if (!requireResult() || !currentFleetPlan) {
+      if (!requireResult() || !currentFleetPlan || currentFleetPlan.available === false) {
+        if (currentFleetPlan && currentFleetPlan.available === false) {
+          setMessage("The fleet comparison is unavailable for this room, so no CSV is exported.", "error");
+        }
         return;
       }
       downloadBlob("airsafe-fleet-rollout.csv", "text/csv;charset=utf-8", engine.exportFleetRolloutCsv(currentFleetPlan));
@@ -2757,8 +2926,7 @@
         return;
       }
       activeSmokeEventId = button.dataset.preset;
-      smokeEventScrubberHour = 0;
-      elements.smokeEventScrubber.value = "0";
+      setSmokeEventHour(0);
       for (const node of Array.from(elements.smokeEventPresets.childNodes || [])) {
         if (node.dataset && node.dataset.preset !== undefined) {
           node.setAttribute("aria-pressed", node.dataset.preset === activeSmokeEventId ? "true" : "false");
@@ -2767,12 +2935,7 @@
       updateSmokeEvent();
     });
     elements.smokeEventScrubber.addEventListener("input", () => {
-      const value = Number(elements.smokeEventScrubber.value);
-      smokeEventScrubberHour = Number.isFinite(value) ? Math.max(0, Math.min(24, Math.round(value))) : 0;
-      if (currentSmokeEvent) {
-        renderSmokeEventChart(currentSmokeEvent);
-        renderSmokeEventScrubberReadout(currentSmokeEvent);
-      }
+      setSmokeEventHour(Number(elements.smokeEventScrubber.value));
     });
     elements.smokeEventScrubber.addEventListener("keydown", (event) => {
       const max = currentSmokeEvent ? currentSmokeEvent.series.length - 1 : 24;
@@ -2789,13 +2952,46 @@
         return;
       }
       event.preventDefault();
-      smokeEventScrubberHour = next;
-      elements.smokeEventScrubber.value = String(next);
-      if (currentSmokeEvent) {
-        renderSmokeEventChart(currentSmokeEvent);
-        renderSmokeEventScrubberReadout(currentSmokeEvent);
-      }
+      setSmokeEventHour(next);
     });
+    if (elements.smokeEventPeakButton) {
+      elements.smokeEventPeakButton.addEventListener("click", () => {
+        if (currentSmokeEvent) {
+          setSmokeEventHour(currentSmokeEvent.summary.peakOutdoorHour);
+        }
+      });
+    }
+    if (elements.smokeEventRecoveryButton) {
+      elements.smokeEventRecoveryButton.addEventListener("click", () => {
+        if (currentSmokeEvent && currentSmokeEvent.summary.timeToGoodFilteredHour !== null) {
+          setSmokeEventHour(currentSmokeEvent.summary.timeToGoodFilteredHour);
+        }
+      });
+    }
+    if (elements.scrubPlumeButton) {
+      elements.scrubPlumeButton.addEventListener("click", () => {
+        const heading = document.getElementById("smoke-event-heading");
+        if (heading) {
+          heading.setAttribute("tabindex", "-1");
+          heading.focus();
+          if (typeof heading.scrollIntoView === "function") {
+            heading.scrollIntoView({ block: "start" });
+          }
+        }
+      });
+    }
+    if (elements.checkFilterLifeButton) {
+      elements.checkFilterLifeButton.addEventListener("click", () => {
+        const heading = document.getElementById("smoke-load-heading");
+        if (heading) {
+          heading.setAttribute("tabindex", "-1");
+          heading.focus();
+          if (typeof heading.scrollIntoView === "function") {
+            heading.scrollIntoView({ block: "start" });
+          }
+        }
+      });
+    }
     elements.downloadSmokeEventCsvButton.addEventListener("click", () => {
       if (!requireResult() || !currentSmokeEvent) {
         return;
@@ -2875,8 +3071,10 @@
       setMessage("Swap demo loaded: 30-day season, late-season MERV-13 1 inch filter, 2 purifiers at 450 CFM.", "success");
     });
     elements.downloadSmokeLoadCsvButton.addEventListener("click", () => {
-      if (!currentSmokeLoadResult) {
-        setMessage("Fix the input problem before exporting.", "error");
+      if (!requireResult() || !currentSmokeLoadResult) {
+        if (!currentSmokeLoadResult) {
+          setMessage("Fix the input problem before exporting.", "error");
+        }
         return;
       }
       downloadBlob("airsafe-smoke-load-timeline.csv", "text/csv;charset=utf-8", smokeLoad.exportSmokeLoadCsv(currentSmokeLoadResult));

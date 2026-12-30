@@ -785,6 +785,84 @@ h3 {
   color: var(--danger);
 }
 
+.answers-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+}
+
+.box-sensitivity {
+  margin-top: 0.5rem;
+}
+
+.box-sensitivity summary {
+  cursor: pointer;
+  font-weight: 730;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.box-sensitivity-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.box-sensitivity-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.88rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.box-sensitivity-row strong {
+  font-size: 0.92rem;
+}
+
+.box-sensitivity-note {
+  margin: 0.5rem 0 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.smoke-event-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  padding: 0.25rem 1rem 0.5rem;
+}
+
+.smoke-event-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.smoke-event-legend-swatch {
+  flex: 0 0 auto;
+}
+
+.smoke-event-jump-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.25rem 1rem 0.5rem;
+}
+
+.fleet-card-unavailable {
+  grid-column: 1 / -1;
+}
+
 .tech-panel summary,
 .advanced-settings summary {
   cursor: pointer;
