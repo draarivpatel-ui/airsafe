@@ -318,6 +318,21 @@ h3 {
   padding: 1rem 0 4rem;
 }
 
+.site-footer {
+  width: min(1480px, calc(100% - 2rem));
+  margin: 0 auto;
+  border-top: 1px solid var(--border);
+  padding: 1rem 0 1.5rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.site-footer p {
+  margin: 0;
+}
+
 .honesty-notice {
   grid-column: 1 / -1;
   display: flex;
@@ -2832,7 +2847,8 @@ h3 {
   .app-header,
   .honesty-notice,
   .app-layout,
-  .skip-link {
+  .skip-link,
+  .site-footer {
     display: none !important;
   }
 

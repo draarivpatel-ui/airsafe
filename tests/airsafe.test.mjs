@@ -151,7 +151,7 @@ test("service worker only clears this app's cache family", () => {
 
 test("service worker uses network-first updates with scoped cache and index fallbacks", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v19"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v20"/);
   assert.match(sw, /fetch\(request\)\.then/);
   assert.match(sw, /request\.mode === "navigate"/);
   assert.match(sw, /cache\.match\(request, \{ ignoreSearch: true \}\)/);
@@ -213,6 +213,10 @@ test("HTML includes skip link, live region, labels, and no static external resou
 
 test("README includes the concise AI disclosure", () => {
   assert.match(readProjectFile("README.md"), /AI coding tools wrote most of the code and tests\./);
+});
+
+test("index.html footer includes the concise AI disclosure", () => {
+  assert.ok(readProjectFile("index.html").includes("AI coding tools wrote most of the code and tests."), "index.html footer must state the AI disclosure verbatim");
 });
 
 test("project copy avoids em dashes and en dashes", () => {
@@ -1522,14 +1526,14 @@ function fetchEvent(request) {
   return event;
 }
 
-test("service worker install pre-caches the shell into airsafe-v19 and skips waiting", async () => {
+test("service worker install pre-caches the shell into airsafe-v20 and skips waiting", async () => {
   const { handlers, calls } = bootServiceWorker();
   const event = { waitUntilCalls: [], waitUntil(promise) { this.waitUntilCalls.push(promise); } };
   handlers.install(event);
   // waitUntil is registered synchronously during dispatch.
   assert.equal(event.waitUntilCalls.length, 1);
   await event.waitUntilCalls[0];
-  assert.deepEqual(calls.open, ["airsafe-v19"]);
+  assert.deepEqual(calls.open, ["airsafe-v20"]);
   assert.equal(calls.addAll.length, 1);
   assert.deepEqual(calls.addAll[0].assets, ["./index.html", "./styles.css", "./manifest.webmanifest", "./icon.svg", "./src/air_engine.js", "./src/tco_comparator.js", "./src/smoke_load_estimator.js", "./src/siege_planner.js", "./src/app.js"]);
   assert.equal(calls.skipWaiting, 1);
@@ -1564,14 +1568,14 @@ test("service worker fetch registers waitUntil synchronously and it covers the c
   releasePut();
   await event.waitUntilCalls[0];
   assert.equal(writeFinished, true);
-  assert.deepEqual(calls.put, [{ cache: "airsafe-v19", key: "https://airsafe.test/styles.css" }]);
+  assert.deepEqual(calls.put, [{ cache: "airsafe-v20", key: "https://airsafe.test/styles.css" }]);
 });
 
-test("service worker offline reads stay scoped to airsafe-v19 with ignoreSearch", async () => {
+test("service worker offline reads stay scoped to airsafe-v20 with ignoreSearch", async () => {
   const { handlers, calls } = bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
     presetCaches: {
-      "airsafe-v19": { "https://airsafe.test/index.html": "cached-index" },
+      "airsafe-v20": { "https://airsafe.test/index.html": "cached-index" },
       "other-app-v1": { "https://airsafe.test/index.html": "other-app-index" }
     }
   });
@@ -1579,10 +1583,10 @@ test("service worker offline reads stay scoped to airsafe-v19 with ignoreSearch"
   handlers.fetch(event);
   assert.equal(event.waitUntilCalls.length, 1);
   // The query-string variation matches the cached shell only because ignoreSearch
-  // is set, and only inside airsafe-v19, never the other app's cache.
+  // is set, and only inside airsafe-v20, never the other app's cache.
   assert.equal(await event.respondWithPromise, "cached-index");
   assert.equal(calls.match.length, 1);
-  assert.equal(calls.match[0].cache, "airsafe-v19");
+  assert.equal(calls.match[0].cache, "airsafe-v20");
   // The options object comes from the worker realm, so compare it by value.
   assert.equal(JSON.stringify(calls.match[0].options), '{"ignoreSearch":true}');
   await event.waitUntilCalls[0];
@@ -1591,14 +1595,14 @@ test("service worker offline reads stay scoped to airsafe-v19 with ignoreSearch"
 test("service worker offline fallback serves the cached index only for navigations", async () => {
   const boot = () => bootServiceWorker({
     fetchImpl: () => Promise.reject(new Error("offline")),
-    presetCaches: { "airsafe-v19": { "https://airsafe.test/index.html": "cached-index" } }
+    presetCaches: { "airsafe-v20": { "https://airsafe.test/index.html": "cached-index" } }
   });
   const nav = boot();
   const navEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/some/page", mode: "navigate" });
   nav.handlers.fetch(navEvent);
   assert.equal(await navEvent.respondWithPromise, "cached-index");
   assert.deepEqual(nav.calls.match.map((entry) => entry.key), ["https://airsafe.test/some/page", "./index.html"]);
-  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v19" && entry.options.ignoreSearch === true));
+  assert.ok(nav.calls.match.every((entry) => entry.cache === "airsafe-v20" && entry.options.ignoreSearch === true));
   const sub = boot();
   const subEvent = fetchEvent({ method: "GET", url: "https://airsafe.test/missing.js", mode: "same-origin" });
   sub.handlers.fetch(subEvent);
@@ -2410,9 +2414,9 @@ test("fleet CSV export requires a valid plan", () => {
   assert.throws(() => engine.exportFleetRolloutCsv({}), /fleet rollout plan/);
 });
 
-test("service worker cache name is airsafe-v19", () => {
+test("service worker cache name is airsafe-v20", () => {
   const sw = readProjectFile("sw.js");
-  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v19"/);
+  assert.match(sw, /CACHE_NAME\s*=\s*"airsafe-v20"/);
   assert.doesNotMatch(sw, /airsafe-v9/);
   assert.doesNotMatch(sw, /airsafe-v11/);
   assert.doesNotMatch(sw, /airsafe-v12/);
@@ -2422,6 +2426,7 @@ test("service worker cache name is airsafe-v19", () => {
   assert.doesNotMatch(sw, /airsafe-v16/);
   assert.doesNotMatch(sw, /airsafe-v17/);
   assert.doesNotMatch(sw, /airsafe-v18/);
+  assert.doesNotMatch(sw, /airsafe-v19/);
 });
 
 test("fleet rollout handles a room with no purifiers by using the box plan", () => {
@@ -4462,10 +4467,11 @@ test("README and submission pack state the direction-of-AI disclosure and the cu
   for (const file of ["README.md", "DEVPOST_SUBMISSION_PACK.md"]) {
     const text = readProjectFile(file);
     assert.ok(text.includes("AI coding tools wrote most of the code and tests."), file);
-    assert.ok(text.includes("airsafe-v19"), file);
+    assert.ok(text.includes("airsafe-v20"), file);
     assert.ok(!text.includes("airsafe-v14"), file);
     assert.ok(!text.includes("airsafe-v17"), file);
     assert.ok(!text.includes("airsafe-v18"), file);
+    assert.ok(!text.includes("airsafe-v19"), file);
   }
 });
 
