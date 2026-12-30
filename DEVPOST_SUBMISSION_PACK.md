@@ -3,7 +3,7 @@
 **Hackathon:** Clean Air Track (unihacks)
 **Live Demo:** https://aariv.xyz/airsafe/
 **Repository:** https://github.com/draarivpatel-ui/airsafe
-**Demo Video:** https://youtu.be/6IlhOkICyO4
+**Demo Video:** https://youtu.be/iTLN0Keoi2U
 **Deadline:** January 25, 2027
 **License:** MIT
 

@@ -6,7 +6,7 @@ It runs as plain HTML, CSS, and JavaScript with zero npm dependencies, zero exte
 
 - [Live Demo](https://aariv.xyz/airsafe/)
 - [Public Repo](https://github.com/draarivpatel-ui/airsafe)
-- [Demo Video](https://youtu.be/6IlhOkICyO4)
+- [Demo Video](https://youtu.be/iTLN0Keoi2U)
 
 ## What it does
 
