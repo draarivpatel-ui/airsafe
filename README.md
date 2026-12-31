@@ -1,5 +1,13 @@
 # AirSafe
 
+Smoke outside at 165. What is it inside your classroom, and how many homemade filter boxes would help?
+
+There is wildfire smoke outside. What are the students breathing inside the classroom?
+
+Try it. Open https://aariv.xyz/airsafe/. The first example is a classroom with an outdoor air quality index of 165, which is Unhealthy. With two homemade air cleaners running, the air inside settles at 19, which is Good. Now press Remove under the cleaners. It settles at 119, Unhealthy for Sensitive Groups.
+
+AirSafe calculates this from the numbers you type in. It does not measure your air.
+
 AirSafe helps a teacher or principal on a smoky day. It answers three questions in plain English: is this classroom OK, how many Corsi-Rosenthal boxes should we build, and is outdoor recess OK? It was built for **unihacks**, Clean Air track.
 
 It runs as plain HTML, CSS, and JavaScript with zero npm dependencies, zero external fonts, zero external images, zero analytics, and no network service of its own. It can be opened directly as a file or served over local HTTP.

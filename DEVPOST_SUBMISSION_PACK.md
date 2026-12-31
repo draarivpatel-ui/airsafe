@@ -9,11 +9,17 @@
 
 > **Educational boundary.** AirSafe is an educational planning tool. It does not measure indoor air, diagnose illness, or replace medical advice, emergency guidance, or a qualified building professional. All purifier CADR ratings, prices, filter dust holding capacities, and mask percentages are planning assumptions, not vendor quotes or lab measurements.
 
+There is wildfire smoke outside. What are the students breathing inside the classroom?
+
+Try it. Open https://aariv.xyz/airsafe/. The first example is a classroom with an outdoor air quality index of 165, which is Unhealthy. With two homemade air cleaners running, the air inside settles at 19, which is Good. Now press Remove under the cleaners. It settles at 119, Unhealthy for Sensitive Groups.
+
+AirSafe calculates this from the numbers you type in. It does not measure your air.
+
 ## Project Summary
 
 **Title:** AirSafe: Offline Wildfire Smoke Classroom and Clean-Room Planner
 
-**Tagline:** Zero-backend indoor air quality planner that tells teachers if their classroom is safe, how many Corsi-Rosenthal boxes to build, whether outdoor recess is OK, and when to replace filters during a multi-day smoke event.
+**Tagline:** Smoke outside at 165. What is it inside your classroom, and how many homemade filter boxes would help?
 
 **Short Description (270 characters):**
 AirSafe is an offline wildfire smoke planner for classrooms: exact mass-balance PM2.5 modeling, DIY Corsi-Rosenthal sizing, 24-hour smoke and multi-day filter-loading simulation, 5-year cost comparison, and mask estimates. Zero backend, zero tracking, zero dependencies.
