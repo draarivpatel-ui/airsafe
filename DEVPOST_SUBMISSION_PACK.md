@@ -3,7 +3,7 @@
 **Hackathon:** Clean Air Track (unihacks)
 **Live Demo:** https://aariv.xyz/airsafe/
 **Repository:** https://github.com/draarivpatel-ui/airsafe
-**Demo Video:** https://youtu.be/iTLN0Keoi2U
+**Demo Video:** https://youtu.be/5t6mPHEaz44
 **Deadline:** January 25, 2027
 **License:** MIT
 
@@ -13,13 +13,15 @@ There is wildfire smoke outside. What are the students breathing inside the clas
 
 Try it. Open https://aariv.xyz/airsafe/. The first example is a classroom with an outdoor air quality index of 165, which is Unhealthy. With two homemade air cleaners running, the air inside settles at 19, which is Good. Now press Remove under the cleaners. It settles at 119, Unhealthy for Sensitive Groups.
 
+Two boxes are not always enough. Across 27 cases (tight, average, and leaky rooms across nine smoke levels from AQI 50 to 400, reproducible with `node scripts/aqi-sweep.mjs`), two boxes are enough in 18 of 27 cases, and a leaky room in very heavy smoke takes up to 8.
+
 AirSafe calculates this from the numbers you type in. It does not measure your air.
 
 ## Project Summary
 
 **Title:** AirSafe: Offline Wildfire Smoke Classroom and Clean-Room Planner
 
-**Tagline:** Smoke outside at 165. What is it inside your classroom, and how many homemade filter boxes would help?
+**Tagline:** Smoke outside, windows closed. Is that enough? See what the air inside settles at and how many homemade filter boxes you need.
 
 **Short Description (270 characters):**
 AirSafe is an offline wildfire smoke planner for classrooms: exact mass-balance PM2.5 modeling, DIY Corsi-Rosenthal sizing, 24-hour smoke and multi-day filter-loading simulation, 5-year cost comparison, and mask estimates. Zero backend, zero tracking, zero dependencies.
@@ -44,7 +46,7 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 
 5. **Multi-Room School Fleet Rollout (v8)**: Plans 1 to 60 classrooms with a budget cap. Computes DIY Corsi-Rosenthal vs commercial HEPA upfront cost, year-by-year filter and electricity cost, total 5-year cost, exact dollar savings, and how many rooms fit inside the budget, all derived from the active room's exact CADR and unit counts. Inline SVG 5-year cumulative cost chart. Included in print card and CSV export.
 
-6. **5-Year TCO and Noise-vs-CADR Comparator (v10)**: Compares three clean-air options over 5 years: Commercial True HEPA, DIY Corsi-Rosenthal MERV-13 Box, and HVAC MERV-13 Upgrade. Computes exact upfront cost, replacement filter cadence (normal vs accelerated wildfire-smoke season), electricity draw from watts times hours times kWh rate, exact CADR delivery, cost per 100 CFM, and annual CADR per dollar. Four clickable scenario presets (Standard Classroom, Smoke-Season Family Room, Quiet Bedroom Night Mode, Tight Budget Starter). Honest acoustic dBA trade-off disclosure beside every figure. Pure-DOM SVG cumulative-cost and annual-CADR-per-dollar charts. OWASP-safe CSV export and beforeprint summary.
+6. **5-Year TCO and Noise-vs-CADR Comparator (v10)**: Compares three clean-air options over 5 years: Commercial True HEPA (240 CFM, a smaller unit at about $567 over 5 years), DIY Corsi-Rosenthal MERV-13 Box (450 CFM, about $559 over 5 years), and HVAC MERV-13 Upgrade (200 CFM). Because the single commercial HEPA unit in that comparator is smaller, the fleet rollout planner gives the fair matched-output comparison: sized for the same clean air in a classroom, DIY costs about $1,118 against $2,173 over five years -- half the price, although the upfront parts alone look like a seventh ($130 against $900). Computes exact upfront cost, replacement filter cadence (normal vs accelerated wildfire-smoke season), electricity draw from watts times hours times kWh rate, exact CADR delivery, cost per 100 CFM, and annual CADR per dollar. Four clickable scenario presets (Standard Classroom, Smoke-Season Family Room, Quiet Bedroom Night Mode, Tight Budget Starter). Honest acoustic dBA trade-off disclosure beside every figure. Pure-DOM SVG cumulative-cost and annual-CADR-per-dollar charts. OWASP-safe CSV export and beforeprint summary.
 
 7. **Smoke Event Filter-Loading and Replacement Estimator (v11, extended in v13)**: Couples the same well-mixed mass-balance ODE to a filter dust-loading model across timelines from 24 hours to a full 90-day smoke season. Tracks cumulative particle mass captured by each filter in grams, computes delivered CADR degradation as filters load (linear degradation model), reports the lowest eACH during the event, determines the minimum purifier count that holds the 5 eACH target with degradation and mid-event swaps, and schedules exact filter replacement times when loading crosses the 80 percent threshold. Six smoke timeline presets (24h Plume Surge, 48h Extreme Smoke, 72h Smoke Siege, 7-Day Smoke Wave, 30-Day Smoke Season at 720 h, 90-Day Smoke Season at 2160 h; season timelines repeat 7-day waves with clean breaks as deterministic planning patterns, not forecasts). Four filter type presets with smoke-adjusted dust holding capacities (compact 15 g, MERV-13 1 inch 30 g, MERV-13 4 inch 90 g, True HEPA H13 60 g; lab ASHRAE 52.2 ratings use test dust, while fine smoke particles surface-load media far faster, and smoke-event guidance advises replacement every few weeks). A filter-state selector (fresh 0%, mid-season 50%, late-season 75% initial loading) models filters already part-way through their life. Shipped workflows genuinely cross the replacement threshold (a late-season compact filter during a 7-day wave, the default CR filter late-season over a 30-day season, the default CR filter mid-season over a 90-day season), while fresh filters at UI defaults honestly report no swap on every shipped timeline. With the default MERV-13 1 inch filter no single control change alone fires a swap, so a one-click preset button (30-Day Season + Late-Season Filter) loads a verified swap-triggering combination and a judge sees a real replacement marker and effective CADR drop in one click. Particle mass multiplier (default 2.0) accounts for total suspended particles versus PM2.5 alone. Pure-DOM SVG CADR degradation chart with rated-CADR reference line and replacement event markers. OWASP-safe CSV export of the full hourly timeline with per-unit loading columns. Beforeprint summary. All dust holding capacities and degradation curves are planning assumptions, not lab measurements.
 
