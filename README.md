@@ -69,7 +69,7 @@ Syntax checks:
 npm run check
 ```
 
-The tests use only the built-in Node test runner. There are no dependencies to install. The suite currently runs 369 tests, all passing, and `npm run check` syntax-checks all 7 JavaScript files (engine, TCO comparator, smoke-load estimator, siege planner, app, service worker, and tests).
+The tests use only the built-in Node test runner. There are no dependencies to install. The suite currently runs 370 tests, all passing, and `npm run check` syntax-checks all 8 JavaScript files (engine, TCO comparator, smoke-load estimator, siege planner, app, service worker, 27-case AQI sweep script, and tests). Run `node scripts/aqi-sweep.mjs` to reproduce the 27-case sweep across 3 room envelopes (tight, average, leaky) and 9 outdoor AQI levels (50 to 400): two boxes are enough in 18 of 27 cases (tight 9/9, average 5/9, leaky 4/9) and leaky rooms at AQI 400 need up to 8 boxes.
 
 ## Model summary
 

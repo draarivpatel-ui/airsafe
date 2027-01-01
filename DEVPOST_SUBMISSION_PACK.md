@@ -88,8 +88,8 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 
 ### Execution
 
-- **369 deterministic tests** passing with 0 failures (`npm test`), covering the mass-balance engine, PM2.5/AQI conversion, box counting, 24-hour simulation, TCO comparator, fleet rollout, filter-loading estimator, filter-life horizons and replacement reachability, multi-day siege and swap planning, CSV/JSON export, share-link round-trip with hostile payload fuzzing, print card content, and service worker cache scoping.
-- **Static syntax checks** (`npm run check`) validate all 7 JavaScript files.
+- **370 deterministic tests** passing with 0 failures (`npm test`), covering the mass-balance engine, PM2.5/AQI conversion, box counting, 27-case room-leakiness x AQI sweep (`node scripts/aqi-sweep.mjs`: 18 of 27 cases with 2 boxes, up to 8 in a leaky room at AQI 400), 24-hour simulation, TCO comparator, fleet rollout, filter-loading estimator, filter-life horizons and replacement reachability, multi-day siege and swap planning, CSV/JSON export, share-link round-trip with hostile payload fuzzing, print card content, and service worker cache scoping.
+- **Static syntax checks** (`npm run check`) validate all 8 JavaScript files.
 - **Zero external runtime URLs**: Verified by automated scan. The only URLs are W3C XML namespace identifiers and documentation hyperlinks in the page footer; no external resources are fetched.
 - **PWA ready**: Service worker `airsafe-v21` cache with prefix-scoped cleanup, `ignoreSearch` cache reads, synchronous `waitUntil`-guarded cache writes, and `skipWaiting`/`clients.claim` lifecycle.
 - **WCAG AA accessible**: 44px minimum touch targets on narrow viewports, semantic HTML, keyboard-operable controls, aria-live regions, light/dark themes, `prefers-reduced-motion` support.
@@ -114,7 +114,7 @@ AirSafe is a fully self-contained static web application that runs entirely in t
 
 ```
 Run with:
-npm test        # 369 deterministic tests (0 failures)
+npm test        # 370 deterministic tests (0 failures)
 npm run check   # Syntax check on all 7 JS files
 ```
 
@@ -190,7 +190,7 @@ src/
   siege_planner.js      Multi-day siege and filter-swap planner (v13)
   app.js                UI wiring, charts, exports, share links
 tests/
-  airsafe.test.mjs      369 deterministic tests
+  airsafe.test.mjs      370 deterministic tests
 ```
 
 ## License

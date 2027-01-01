@@ -5070,3 +5070,14 @@ test("protected invariant: mask efficiencies remain 25/55/85/95 percent", () => 
   assert.equal(masks.find((m) => m.id === "kn95").reduction, 0.85);
   assert.equal(masks.find((m) => m.id === "n95").reduction, 0.95);
 });
+
+test("aqi-sweep pins 18 of 27 cases with two boxes, max 8, and Extreme Smoke Day", async () => {
+  const { runAqiSweep } = await import("../scripts/aqi-sweep.mjs");
+  const res = runAqiSweep();
+  assert.equal(res.summary.totalCases, 27);
+  assert.equal(res.summary.twoBoxesEnoughCount, 18);
+  assert.deepEqual(res.summary.twoBoxesByEnvelope, { tight: 9, average: 5, leaky: 4 });
+  assert.equal(res.summary.maxBoxesNeeded, 8);
+  assertClose(res.summary.extremeSmokeReductionPercent, 91.4, 0.1);
+  assert.equal(res.summary.extremeSmokeStaysAboveGood, true);
+});
